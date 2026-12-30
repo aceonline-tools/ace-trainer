@@ -68,3 +68,14 @@ export struct View {
     button-enabled: bool,
     reason: string,
 }
+
+/// What a window really shows, read back from its elements (the tour compares it with what it expects).
+export struct Shown {
+    headline: string,
+    detail: string,
+    button: string,
+    progress: string,
+    returns: string,
+    cards: string,
+    nearest: string,
+}

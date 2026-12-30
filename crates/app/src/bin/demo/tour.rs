@@ -33,6 +33,8 @@ struct Step {
     act: Box<dyn Fn(&Ctx) -> Res>,
     check: Box<dyn Fn(&Ctx) -> Res>,
     shot: Option<String>,
+    /// The action should end the whole app (a close request). The runner then waits for the loop to end, not for a check.
+    ends_app: bool,
 }
 
 pub struct Ctx {
@@ -76,6 +78,16 @@ impl Ctx {
         // Leave, so no hover look is left in the next picture. A click that opens a list keeps it open.
         self.event(WindowEvent::PointerExited);
         ok()
+    }
+
+    /// A key held down: one press, then repeats, then release.
+    fn hold(&self, key: impl Into<slint::SharedString>) {
+        let text = key.into();
+        self.event(WindowEvent::KeyPressed { text: text.clone() });
+        for _ in 0..6 {
+            self.event(WindowEvent::KeyPressRepeated { text: text.clone() });
+        }
+        self.event(WindowEvent::KeyReleased { text });
     }
 
     fn hover(&self, target: Target) -> Res {
@@ -153,6 +165,7 @@ fn step(
         act: Box::new(act),
         check: Box::new(check),
         shot: shot.map(Into::into),
+        ends_app: false,
     }
 }
 
@@ -161,8 +174,8 @@ fn scene_check(scene: Scene, c: &Ctx) -> Res {
     let (snap, v) = (c.snap(), c.app.view());
     let phase = &snap.phase;
     let button = snap.main_button();
-    // The view on screen is the view of the snapshot that arrived.
-    expect(v == view::view(&snap), "the window does not show the last snapshot")?;
+    // What the window really shows (read from its elements) is what the snapshot says.
+    check_shown(c, &snap)?;
     expect(!c.app.text_cut(), "a headline or a figure is cut with \"...\"")?;
     match scene {
         Scene::NoId => expect(
@@ -205,6 +218,63 @@ fn scene_check(scene: Scene, c: &Ctx) -> Res {
         ),
         Scene::NoCards => expect(v.cards == s::CARDS_NONE && !v.error.is_empty(), "no cards"),
     }
+}
+
+/// Compares the texts the live window shows with what the last snapshot should make it show.
+fn check_shown(c: &Ctx, snap: &Snapshot) -> Res {
+    let v = view::view(snap);
+    let shown = c.app.shown().ok_or("no window")?;
+    let mini = c.app.is_mini();
+    let nearest = if !v.nearest.is_empty() {
+        v.nearest.to_string()
+    } else if mini && !v.error.is_empty() {
+        v.error.to_string()
+    } else if mini && !v.reason.is_empty() {
+        v.reason.to_string()
+    } else if mini {
+        s::NO_MISSILES.to_string()
+    } else {
+        String::new()
+    };
+    let headline = if mini && v.has_progress {
+        format!("{}  {}", v.state, v.progress_text)
+    } else {
+        v.state.to_string()
+    };
+    let mut want = vec![
+        ("headline", shown.headline.to_string(), headline),
+        ("button", shown.button.to_string(), v.button.to_string()),
+        ("cards", shown.cards.to_string(), v.cards.to_string()),
+        ("nearest", shown.nearest.to_string(), nearest),
+    ];
+    if mini {
+        want.push((
+            "returns",
+            shown.returns.to_string(),
+            format!("{} {}", s::RETURNS, v.returns),
+        ));
+    } else {
+        let detail = if v.detail.is_empty() {
+            v.link_why.to_string()
+        } else {
+            v.detail.to_string()
+        };
+        let progress = if v.has_progress {
+            v.progress_text.to_string()
+        } else {
+            String::new()
+        };
+        want.push(("returns", shown.returns.to_string(), v.returns.to_string()));
+        want.push(("detail", shown.detail.to_string(), detail));
+        want.push(("progress", shown.progress.to_string(), progress));
+    }
+    for (name, got, expected) in want {
+        expect(
+            got == expected,
+            format!("the window shows {name} {got:?}, the snapshot says {expected:?}"),
+        )?;
+    }
+    Ok(())
 }
 
 fn scene_step(scene: Scene, prefix: &str) -> Step {
@@ -406,6 +476,110 @@ fn steps() -> Vec<Step> {
             c.click(Target::MainButton)
         },
         |c| expect(!c.snap().training, "still running"),
+        None,
+    ));
+
+    // One press, one action: holding a key does not repeat it.
+    v.push(step(
+        "held keys: idle",
+        |c| c.scene(Scene::Idle),
+        |c| scene_check(Scene::Idle, c),
+        None,
+    ));
+    v.push(step(
+        "held Enter on the main button presses once",
+        |c| {
+            for _ in 0..16 {
+                if c.app.main_focused() {
+                    break;
+                }
+                c.key(Key::Tab);
+            }
+            *c.note.borrow_mut() = c.app.commands_sent().to_string();
+            c.hold(Key::Return);
+            ok()
+        },
+        |c| {
+            let before: u32 = c.note.borrow().parse().unwrap_or(0);
+            expect(
+                c.app.commands_sent() == before + 1,
+                format!("{} commands for one held press", c.app.commands_sent() - before),
+            )?;
+            expect(c.snap().training, "did not start")
+        },
+        None,
+    ));
+    v.push(step(
+        "held keys: back to idle",
+        |c| c.scene(Scene::Idle),
+        |c| scene_check(Scene::Idle, c),
+        None,
+    ));
+    v.push(step(
+        "held Home (hotkey) presses once",
+        |c| {
+            *c.note.borrow_mut() = c.app.commands_sent().to_string();
+            c.hold(Key::Home);
+            ok()
+        },
+        |c| {
+            let before: u32 = c.note.borrow().parse().unwrap_or(0);
+            expect(
+                c.app.commands_sent() == before + 1,
+                format!("{} commands for one held key", c.app.commands_sent() - before),
+            )?;
+            expect(c.snap().training, "did not start")
+        },
+        None,
+    ));
+    v.push(step(
+        "held keys: stop by scene",
+        |c| c.scene(Scene::Idle),
+        |c| scene_check(Scene::Idle, c),
+        None,
+    ));
+
+    // The action is the one shown when the press began.
+    v.push(step(
+        "press on Stop: training scene",
+        |c| c.scene(Scene::IdleTraining),
+        |c| scene_check(Scene::IdleTraining, c),
+        None,
+    ));
+    v.push(step(
+        "press on Stop: pointer goes down",
+        |c| {
+            *c.note.borrow_mut() = c.app.commands_sent().to_string();
+            c.press(Target::MainButton)
+        },
+        |_| ok(),
+        None,
+    ));
+    v.push(step(
+        "press on Stop: the button turns into Start",
+        |c| c.scene(Scene::Idle),
+        |c| scene_check(Scene::Idle, c),
+        None,
+    ));
+    v.push(step(
+        "press on Stop: release does nothing",
+        |c| {
+            let (x, y) = c.app.center(Target::MainButton).ok_or("no button")?;
+            let position = LogicalPosition::new(x, y);
+            c.event(WindowEvent::PointerReleased {
+                position,
+                button: PointerEventButton::Left,
+            });
+            c.event(WindowEvent::PointerExited);
+            ok()
+        },
+        |c| {
+            let before: u32 = c.note.borrow().parse().unwrap_or(0);
+            expect(
+                c.app.commands_sent() == before && !c.snap().training,
+                "the release started training",
+            )
+        },
         None,
     ));
 
@@ -622,6 +796,24 @@ fn steps() -> Vec<Step> {
         |_| ok(),
         None,
     ));
+    // The last step: a close request in mini mode ends the app.
+    v.push(step(
+        "mini mode, to close it",
+        |c| c.click(Target::EnterMini),
+        |c| expect(c.app.is_mini(), "no mini window"),
+        None,
+    ));
+    let mut last = step(
+        "a close request in mini mode ends the app",
+        |c| {
+            c.event(WindowEvent::CloseRequested);
+            ok()
+        },
+        |_| ok(),
+        None,
+    );
+    last.ends_app = true;
+    v.push(last);
     v
 }
 
@@ -636,6 +828,8 @@ struct Runner {
     began: Instant,
     failures: usize,
     done: Rc<Cell<bool>>,
+    /// The last step has run; only the end of the loop is awaited.
+    ending: bool,
 }
 
 /// Starts the tour on a timer (the tour is the one place with a timer: it runs only for the tour). The returned timer
@@ -665,6 +859,7 @@ pub fn start(app: App, engine: Rc<SimEngine>, bar: DemoBar, out: PathBuf, failed
         began: Instant::now(),
         failures: 0,
         done: failed.clone(),
+        ending: false,
     }));
     let timer = Timer::default();
     timer.start(TimerMode::Repeated, Duration::from_millis(25), move || tick(&runner));
@@ -674,6 +869,9 @@ pub fn start(app: App, engine: Rc<SimEngine>, bar: DemoBar, out: PathBuf, failed
 fn tick(runner: &Rc<RefCell<Runner>>) {
     let mut r = runner.borrow_mut();
     let now = Instant::now();
+    if r.ending {
+        return;
+    }
     if now - r.began > TOTAL {
         println!("FAIL  the tour took longer than {TOTAL:?}");
         return finish(&mut r, true);
@@ -684,6 +882,25 @@ fn tick(runner: &Rc<RefCell<Runner>>) {
     };
     let number = r.number + 1;
     let Some(started) = r.started else {
+        if step.ends_app {
+            let step = r.steps.pop_front().expect("a step");
+            // The action should end the loop. Report what came before, then give it 3 s to end.
+            let failed = r.failures > 0;
+            println!("tour: {} steps before the last one, {} failed", r.number, r.failures);
+            r.done.set(failed);
+            let done = r.done.clone();
+            Timer::single_shot(Duration::from_secs(3), move || {
+                println!("FAIL  the app did not end after the close request");
+                done.set(true);
+                let _ = slint::quit_event_loop();
+            });
+            r.ending = true;
+            if let Err(e) = (step.act)(&r.ctx) {
+                println!("FAIL  {number:02} {}: {e}", step.name);
+                r.done.set(true);
+            }
+            return;
+        }
         // Run the action; the check starts after DELAY.
         let result = (step.act)(&r.ctx);
         r.started = Some(now);

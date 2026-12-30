@@ -16,6 +16,7 @@ use std::rc::Rc;
 
 fn main() -> ExitCode {
     let tour_folder = std::env::args().skip_while(|a| a != "--tour").nth(1).map(PathBuf::from);
+    let tour_folder_given = tour_folder.is_some();
     // The demo keeps its own files in the temporary folder, never in the user's data folder.
     let data = std::env::temp_dir().join(if tour_folder.is_some() {
         "acetrainer-demo-tour"
@@ -46,10 +47,21 @@ fn main() -> ExitCode {
     });
     bar.show().expect("cannot show the window");
 
-    let failed = Rc::new(std::cell::Cell::new(false));
+    // A tour that did not run to its end is a failure: it starts failed, and the tour clears it.
+    let failed = Rc::new(std::cell::Cell::new(tour_folder.is_some()));
     let _tour =
         tour_folder.map(|folder| tour::start(app.clone(), engine.clone(), bar.clone_strong(), folder, failed.clone()));
     slint::run_event_loop_until_quit().expect("the event loop failed");
+    if tour_folder_given {
+        if app.closes() == 0 {
+            println!("FAIL  the app ended without a close request from the tour");
+            failed.set(true);
+        } else if failed.get() {
+            println!("FAIL  the tour did not pass: a step failed, or a window was closed before the tour ended");
+        } else {
+            println!("ok    the close request in mini mode ended the app");
+        }
+    }
     drop(app);
     if failed.get() {
         ExitCode::FAILURE

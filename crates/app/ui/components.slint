@@ -87,6 +87,8 @@ export component Button inherits Rectangle {
     in property <ButtonKind> kind: ButtonKind.secondary;
     in property <bool> enabled: true;
     callback clicked();
+    /// The pointer or key went down. The action is the one shown now; the owner remembers it.
+    callback down();
     out property <bool> has-focus: fs.has-focus;
     out property <Pt> mid: { x: root.absolute-position.x + root.width / 2, y: root.absolute-position.y + root.height / 2 };
 
@@ -144,6 +146,11 @@ export component Button inherits Rectangle {
         focus-on-click: false;
         key-pressed(e) => {
             if (e.text == " " || e.text == Key.Return) {
+                // Holding the key does not press again: one press, one action.
+                if (e.repeat) {
+                    return accept;
+                }
+                root.down();
                 root.clicked();
                 return accept;
             }
@@ -152,6 +159,11 @@ export component Button inherits Rectangle {
     }
     touch := TouchArea {
         enabled: root.enabled;
+        pointer-event(e) => {
+            if (e.button == PointerEventButton.left && e.kind == PointerEventKind.down) {
+                root.down();
+            }
+        }
         clicked => { root.clicked(); }
     }
 }
@@ -180,6 +192,10 @@ export component IconButton inherits Rectangle {
         focus-on-click: false;
         key-pressed(e) => {
             if (e.text == " " || e.text == Key.Return) {
+                // Holding the key does not press again: one press, one action.
+                if (e.repeat) {
+                    return accept;
+                }
                 root.clicked();
                 return accept;
             }
@@ -236,6 +252,10 @@ export component Toggle inherits Rectangle {
         focus-on-click: false;
         key-pressed(e) => {
             if (e.text == " " || e.text == Key.Return) {
+                // Holding the key does not press again: one press, one action.
+                if (e.repeat) {
+                    return accept;
+                }
                 root.checked = !root.checked;
                 root.toggled(root.checked);
                 return accept;
@@ -320,6 +340,10 @@ export component Select inherits Rectangle {
                 return accept;
             }
             if (e.text == " " || e.text == Key.Return) {
+                // Holding the key does not press again: one press, one action.
+                if (e.repeat) {
+                    return accept;
+                }
                 popup.show();
                 return accept;
             }
@@ -419,6 +443,10 @@ export component NavItem inherits Rectangle {
         focus-on-click: false;
         key-pressed(e) => {
             if (e.text == " " || e.text == Key.Return) {
+                // Holding the key does not press again: one press, one action.
+                if (e.repeat) {
+                    return accept;
+                }
                 root.clicked();
                 return accept;
             }

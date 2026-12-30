@@ -1,6 +1,6 @@
 // Mini mode: a small, borderless, always-on-top window that can be dragged by its top strip.
 import { Theme } from "theme.slint";
-import { Tone, Pt, View, Labels } from "types.slint";
+import { Tone, Pt, View, Labels, Shown } from "types.slint";
 import { Button, Chip, IconButton } from "components.slint";
 
 export component MiniWindow inherits Window {
@@ -13,6 +13,7 @@ export component MiniWindow inherits Window {
 
     in property <View> view;
     in property <Labels> t;
+    callback main-down();
     callback main-pressed();
     callback expand();
     /// The window should move by this much (logical pixels).
@@ -22,6 +23,15 @@ export component MiniWindow inherits Window {
     out property <Pt> expand-center: back.mid;
     out property <Pt> drag-center: { x: strip.absolute-position.x + 24px, y: strip.absolute-position.y + strip.height / 2 };
     out property <bool> main-focused: main.has-focus;
+    out property <Shown> shown: {
+        headline: head.text,
+        detail: "",
+        button: main.text,
+        progress: "",
+        returns: ret.text,
+        cards: crd.text,
+        nearest: note.text,
+    };
     /// Some text is shown with "..." (the tour fails on it).
     out property <bool> text-cut: head.preferred-width > head.width + 0.5px || ret.preferred-width > ret.width + 0.5px || crd.preferred-width > crd.width + 0.5px || note.preferred-width > note.width + 0.5px;
 
@@ -30,7 +40,10 @@ export component MiniWindow inherits Window {
         init => { self.focus(); }
         key-pressed(e) => {
             if (root.view.button-enabled && e.text == root.view.hotkey-key) {
-                root.main-pressed();
+                if (!e.repeat) {
+                    root.main-down();
+                    root.main-pressed();
+                }
                 return accept;
             }
             return reject;
@@ -118,6 +131,7 @@ export component MiniWindow inherits Window {
                     hotkey: root.view.hotkey;
                     kind: root.view.button-kind;
                     enabled: root.view.button-enabled;
+                    down => { root.main-down(); }
                     clicked => { root.main-pressed(); }
                 }
             }

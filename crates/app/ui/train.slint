@@ -1,16 +1,28 @@
 // The main (train) view. It only draws a View and reports clicks; it never decides anything.
 import { Theme } from "theme.slint";
-import { Tone, ButtonKind, Pt, View, Labels, MissileRow } from "types.slint";
+import { Tone, ButtonKind, Pt, View, Labels, MissileRow, Shown } from "types.slint";
 import { Button, Select, Chip, Progress, Tile } from "components.slint";
 
 export component TrainPage inherits Rectangle {
     in property <View> view;
     in property <bool> active: true;
     /// Some text is cut (headline or a tile); see the tour.
+    // What the page really shows now, read back by the tour from the live elements.
+    property <string> detail-text: root.view.detail != "" ? root.view.detail : root.view.link-why;
+    out property <Shown> shown: {
+        headline: head.text,
+        detail: root.detail-text,
+        button: main.text,
+        progress: root.view.has-progress ? root.view.progress-text : "",
+        returns: t1.value,
+        cards: t0.value,
+        nearest: root.missiles.length > 0 ? root.missiles[0].text : "",
+    };
     out property <bool> text-cut: head.preferred-height > head.height + 1px || t0.cut || t1.cut || t2.cut;
     in property <Labels> t;
     in property <[string]> routes;
     in property <[MissileRow]> missiles;
+    callback main-down();
     callback main-pressed();
     callback choose-route(int);
     out property <Pt> main-center: main.mid;
@@ -68,7 +80,7 @@ export component TrainPage inherits Rectangle {
                             }
                         }
                         if root.view.detail != "" || root.view.link-why != "": Text {
-                            text: root.view.detail != "" ? root.view.detail : root.view.link-why;
+                            text: root.detail-text;
                             color: Theme.text-dim;
                             font-size: Theme.fs-body;
                             overflow: elide;
@@ -234,6 +246,7 @@ export component TrainPage inherits Rectangle {
                         hotkey: root.view.hotkey;
                         kind: root.view.button-kind;
                         enabled: root.active && root.view.button-enabled;
+                        down => { root.main-down(); }
                         clicked => { root.main-pressed(); }
                     }
                 }

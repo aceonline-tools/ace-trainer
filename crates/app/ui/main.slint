@@ -1,6 +1,6 @@
 // The big window: navigation on the left, one page on the right.
 import { Theme } from "theme.slint";
-import { Pt, View, Labels, MissileRow } from "types.slint";
+import { Pt, View, Labels, MissileRow, Shown } from "types.slint";
 import { Button, NavItem } from "components.slint";
 import { TrainPage } from "train.slint";
 
@@ -47,6 +47,7 @@ export component MainWindow inherits Window {
     in property <[string]> routes;
     in property <[MissileRow]> missiles;
     in-out property <int> page: 0;
+    callback main-down();
     callback main-pressed();
     callback choose-route(int);
     callback enter-mini();
@@ -59,6 +60,7 @@ export component MainWindow inherits Window {
     out property <Pt> select-item-1: train.select-item-1;
     out property <Pt> mini-center: mini.mid;
     out property <bool> text-cut: train.text-cut;
+    out property <Shown> shown: train.shown;
     out property <Pt> min-size: { x: root.min-width, y: root.min-height };
     public pure function nav-center(i: int) -> Pt {
         i == 0 ? n0.mid : i == 1 ? n1.mid : i == 2 ? n2.mid : i == 3 ? n3.mid : n4.mid
@@ -73,7 +75,10 @@ export component MainWindow inherits Window {
         init => { self.focus(); }
         key-pressed(e) => {
             if (root.page == 0 && root.view.button-enabled && e.text == root.view.hotkey-key) {
-                root.main-pressed();
+                if (!e.repeat) {
+                    root.main-down();
+                    root.main-pressed();
+                }
                 return accept;
             }
             return reject;
@@ -122,6 +127,7 @@ export component MainWindow inherits Window {
                 t: root.t;
                 routes: root.routes;
                 missiles: root.missiles;
+                main-down => { root.main-down(); }
                 main-pressed => { root.main-pressed(); }
                 choose-route(i) => { root.choose-route(i); }
             }

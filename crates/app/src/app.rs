@@ -2,7 +2,7 @@
 //! window exists at a time: the other is dropped, so the big window's memory is given back in mini mode.
 
 use crate::view::{self, MISSILE_ROWS};
-use crate::{Labels, MainWindow, MiniWindow, MissileRow, Pt, View, strings as s};
+use crate::{Labels, MainWindow, MiniWindow, MissileRow, Pt, Shown, View, strings as s};
 use acetrainer_core::{Command, Engine, MainButton, Sink, Snapshot};
 use slint::{CloseRequestResponse, ComponentHandle, Model, PhysicalPosition, SharedString, VecModel};
 use std::cell::{Cell, RefCell};
@@ -53,6 +53,13 @@ struct Inner {
     page: Cell<i32>,
     /// How many snapshots arrived (the tour waits on it).
     applied: Cell<u64>,
+    /// How many times a window asked to be closed, and how many commands went to the engine (the tour counts them).
+    closes: Cell<u32>,
+    sent: Cell<u32>,
+    /// The main button's action when the pointer or key went down; the press counts only if it is still the same.
+    armed: Cell<Option<MainButton>>,
+    last_routes: RefCell<acetrainer_core::Shared<acetrainer_core::RouteInfo>>,
+    last_missiles: RefCell<Vec<acetrainer_core::Missile>>,
     /// Where the window that was closed stood, so the next one opens there.
     position: Cell<Option<PhysicalPosition>>,
 }
@@ -72,6 +79,11 @@ impl App {
             missiles: Rc::new(VecModel::default()),
             page: Cell::new(0),
             applied: Cell::new(0),
+            closes: Cell::new(0),
+            sent: Cell::new(0),
+            armed: Cell::new(None),
+            last_routes: RefCell::default(),
+            last_missiles: RefCell::default(),
             position: Cell::new(None),
         }));
         app.open_main();
@@ -87,6 +99,22 @@ impl App {
 
     pub fn applied(&self) -> u64 {
         self.0.applied.get()
+    }
+
+    pub fn closes(&self) -> u32 {
+        self.0.closes.get()
+    }
+
+    pub fn commands_sent(&self) -> u32 {
+        self.0.sent.get()
+    }
+
+    /// What the live window shows, read back from its elements (not from the cache).
+    pub fn shown(&self) -> Option<Shown> {
+        if let Some(w) = self.0.main.borrow().as_ref() {
+            return Some(w.get_shown());
+        }
+        self.0.mini.borrow().as_ref().map(|w| w.get_shown())
     }
 
     pub fn is_mini(&self) -> bool {
@@ -209,6 +237,7 @@ impl App {
         w.set_routes(inner.routes.clone().into());
         w.set_missiles(inner.missiles.clone().into());
         w.set_page(inner.page.get());
+        w.on_main_down(self.callback(|app| app.main_down()));
         w.on_main_pressed(self.callback(|app| app.main_pressed()));
         w.on_enter_mini(self.callback(|app| app.enter_mini()));
         w.on_choose_route({
@@ -219,10 +248,7 @@ impl App {
                 }
             }
         });
-        w.window().on_close_requested(|| {
-            let _ = slint::quit_event_loop();
-            CloseRequestResponse::HideWindow
-        });
+        w.window().on_close_requested(self.close_handler());
         if let Some(p) = inner.position.get() {
             w.window().set_position(p);
         }
@@ -238,6 +264,8 @@ impl App {
         w.set_t(labels());
         w.on_main_pressed(self.callback(|app| app.main_pressed()));
         w.on_expand(self.callback(|app| app.leave_mini()));
+        w.on_main_down(self.callback(|app| app.main_down()));
+        w.window().on_close_requested(self.close_handler());
         w.on_drag({
             let me = Rc::downgrade(&self.0);
             move |dx, dy| {
@@ -265,6 +293,19 @@ impl App {
         }
     }
 
+    /// What both windows do when asked to close (the close button, Alt+F4): the app ends. This is the one place to
+    /// change if closing should hide to the tray instead.
+    fn close_handler(&self) -> impl Fn() -> CloseRequestResponse + 'static {
+        let me = self.0.me.clone();
+        move || {
+            if let Some(inner) = me.upgrade() {
+                inner.closes.set(inner.closes.get() + 1);
+            }
+            let _ = slint::quit_event_loop();
+            CloseRequestResponse::HideWindow
+        }
+    }
+
     fn drag(&self, dx: f32, dy: f32) {
         if let Some(w) = self.0.mini.borrow().as_ref() {
             let window = w.window();
@@ -277,8 +318,17 @@ impl App {
         }
     }
 
+    /// The pointer or a key went down on the main button: remember which action it showed.
+    fn main_down(&self) {
+        self.0.armed.set(Some(self.0.last.borrow().main_button()));
+    }
+
     fn main_pressed(&self) {
         let snapshot = self.0.last.borrow();
+        // The button may have changed (Stop became Start) between down and up: then do nothing.
+        if self.0.armed.take() != Some(snapshot.main_button()) {
+            return;
+        }
         let command = match snapshot.main_button() {
             MainButton::Start => Command::Start,
             MainButton::Stop => Command::Stop,
@@ -287,12 +337,14 @@ impl App {
             },
             MainButton::GiveUpTrip => Command::CancelRecordingTrip,
         };
+        self.0.sent.set(self.0.sent.get() + 1);
         self.0.engine.send(command);
     }
 
     fn choose_route(&self, index: i32) {
         let ids = self.0.route_ids.borrow();
         if let Some(id) = usize::try_from(index).ok().and_then(|i| ids.get(i)) {
+            self.0.sent.set(self.0.sent.get() + 1);
             self.0.engine.send(Command::ChooseRoute(Some(id.clone())));
         }
     }
@@ -301,19 +353,26 @@ impl App {
     fn refresh(&self) {
         let inner = &self.0;
         let snapshot = inner.last.borrow();
-        let names: Vec<SharedString> = snapshot
-            .routes
-            .iter()
-            .map(|r| SharedString::from(r.name.as_str()))
-            .collect();
-        sync(&inner.routes, &names);
-        *inner.route_ids.borrow_mut() = snapshot.routes.iter().map(|r| r.id.clone()).collect();
-        let rows: Vec<MissileRow> = view::missile_rows(&snapshot)
-            .into_iter()
-            .map(|text| MissileRow { text: text.into() })
-            .collect();
-        debug_assert!(rows.len() <= MISSILE_ROWS);
-        sync(&inner.missiles, &rows);
+        // The lists are rebuilt only when they changed (`Shared` equality is a pointer check first).
+        if *inner.last_routes.borrow() != snapshot.routes {
+            let names: Vec<SharedString> = snapshot
+                .routes
+                .iter()
+                .map(|r| SharedString::from(r.name.as_str()))
+                .collect();
+            sync(&inner.routes, &names);
+            *inner.route_ids.borrow_mut() = snapshot.routes.iter().map(|r| r.id.clone()).collect();
+            *inner.last_routes.borrow_mut() = snapshot.routes.clone();
+        }
+        if *inner.last_missiles.borrow() != snapshot.missiles {
+            let rows: Vec<MissileRow> = view::missile_rows(&snapshot)
+                .into_iter()
+                .map(|text| MissileRow { text: text.into() })
+                .collect();
+            debug_assert!(rows.len() <= MISSILE_ROWS);
+            sync(&inner.missiles, &rows);
+            inner.last_missiles.borrow_mut().clone_from(&snapshot.missiles);
+        }
         let new = view::view(&snapshot);
         if inner.shown.borrow().as_ref() == Some(&new) {
             return;
