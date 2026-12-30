@@ -376,7 +376,7 @@ fn camera(v: &mut Vec<Step>) {
     let shows = |c: &Ctx| expect(!c.app.read(3, "text", 0).is_empty(), "no numbers");
     look(v, 3, "normal", |c| c.scene(Scene::Idle), shows);
     look(v, 3, "min", all(1.0, 60.0, -88.0, true), shows);
-    look(v, 3, "mid", all(500.0, 5_000_000.0, 0.0, true), shows);
+    look(v, 3, "mid", all(95.0, 24_495.0, 0.0, true), shows);
     look(v, 3, "max", all(1000.0, 10_000_000.0, 88.0, true), |c| {
         expect(c.app.read(3, "text", 1) == "10000000", "not shown")
     });

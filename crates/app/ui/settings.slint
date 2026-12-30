@@ -58,13 +58,13 @@ component StepLine inherits HorizontalLayout {
             color: root.s.state == 2 ? Theme.text-dim : Theme.text;
             font-size: Theme.fs-body;
             font-weight: root.s.state == 1 ? 700 : 400;
-            overflow: elide;
+            wrap: word-wrap;
         }
         Text {
-            text: root.s.state == 1 ? root.next-text + " · " + root.s.status : root.s.status;
+            text: root.s.state == 1 && root.next-text != "" ? root.next-text + " · " + root.s.status : root.s.status;
             color: root.s.state == 0 ? Theme.good : root.s.state == 1 ? Theme.accent : Theme.text-dim;
             font-size: Theme.fs-caption;
-            overflow: elide;
+            wrap: word-wrap;
         }
     }
     if root.s.go != "": VerticalLayout {
@@ -242,7 +242,8 @@ export component SettingsPage inherits Rectangle {
                 StepLine {
                     s: root.steps[2];
                     n: 3;
-                    next-text: root.t.setup-next;
+                    // One step is left, so "the next thing" needs no saying.
+                    next-text: "";
                     enabled: root.active;
                     go => { root.go(2); }
                     init => { root.p-go[2] = self.mid; }
@@ -400,8 +401,8 @@ export component SettingsPage inherits Rectangle {
                 HorizontalLayout {
                     alignment: start;
                     AboutSlint {
-                        width: 160px;
-                        height: 70px;
+                        width: 200px;
+                        height: 140px;
                     }
                 }
             }
