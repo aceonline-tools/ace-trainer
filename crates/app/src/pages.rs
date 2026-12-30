@@ -427,16 +427,22 @@ fn scrub(line: &str, id: u64, names: &[&str]) -> String {
 /// Replaces `word` with … where it is a whole word: no letter or digit right before or after it.
 fn hide_word(line: &str, word: &str) -> String {
     let mut out = String::new();
-    let mut rest = line;
-    while let Some(i) = rest.find(word) {
+    let mut done = 0; // `line[..done]` is already in `out`
+    for (i, _) in line.match_indices(word) {
         let end = i + word.len();
-        let before = rest[..i].chars().next_back().is_some_and(char::is_alphanumeric);
-        let after = rest[end..].chars().next().is_some_and(char::is_alphanumeric);
-        out.push_str(&rest[..i]);
-        out.push_str(if before || after { word } else { "…" });
-        rest = &rest[end..];
+        // Matches never overlap here only if `done <= i`; a match inside the last one is skipped.
+        if i < done {
+            continue;
+        }
+        let before = line[..i].chars().next_back().is_some_and(char::is_alphanumeric);
+        let after = line[end..].chars().next().is_some_and(char::is_alphanumeric);
+        if !before && !after {
+            out.push_str(&line[done..i]);
+            out.push('…');
+            done = end;
+        }
     }
-    out.push_str(rest);
+    out.push_str(&line[done..]);
     out
 }
 
@@ -678,6 +684,9 @@ mod tests {
         );
         assert_eq!(scrub("Không lưu được (\\\\srv\\a) đầy", 0, &[]), "Không lưu được (…");
         let short = ["QZ", "b"];
+        assert_eq!(scrub("QZQZ và QZ", 0, &["QZ"]), "QZQZ và …");
+        assert_eq!(scrub("HP 12000/12000", 0, &["0"]), "HP 12000/12000");
+        assert_eq!(scrub("Còn 10.00 giây, 0", 0, &["0"]), "Còn 10.00 giây, …");
         assert_eq!(scrub("Đường bay: QZ", 0, &short), "Đường bay: …");
         assert_eq!(scrub("Chọn b, (QZ) QZQ bay", 0, &short), "Chọn …, (…) QZQ bay");
         assert_eq!(scrub("HP 12000/12000, thẻ 1/3", 0, &[]), "HP 12000/12000, thẻ 1/3");

@@ -49,15 +49,15 @@ them in Rust as fakes of the `logic` traits).
 | Feature | Python modules | Rust now | Status |
 | --- | --- | --- | --- |
 | Setup (ID, route, trips, steps) | `window.py`, `route.py`, `streets.py` | Settings and file stores in `core`; setup steps in the main view | UI done, simulated; files ported |
-| Record a route (F8) | `worker.py`, `route.py`, `window.py` | `Command::StartRecordingRoute`, `FinishRecordingRoute`, `Phase::RecordingRoute` in the contract | UI done, simulated (buttons and map; F8 not started) |
-| Fly to the route end (Start, Home) | `worker.py`, `flight.py`, `pilot.py`, `route.py`, `pad.py`, `game.py` | Start / Stop in the contract; `SimEngine` fakes it | UI only, simulated |
+| Record a route (F8) | `worker.py`, `route.py`, `window.py` | `Command::StartRecordingRoute`, `FinishRecordingRoute`, `Phase::RecordingRoute` in the contract | UI done, simulated (buttons and map; F8 works in the app's own window on the simulated game; the global F8 hotkey in the game is not started) |
+| Fly to the route end (Start, Home) | `worker.py`, `flight.py`, `pilot.py`, `route.py`, `pad.py`, `game.py` | Start / Stop in the contract; `SimEngine` fakes it | UI done, simulated (Home and F10 work in the app's own window; the global hotkeys in the game are not started) |
 | Return after death | `respawn.py`, `worker.py`, `route.py` | `Phase::Respawning`, `returns_used`, `returns` setting | not started |
-| City trip recording (F7) | `trip.py`, `pad.py` (`Watcher`), `streets.py` | `Command::StartRecordingTrip`; `Trip`, `TripStore` | UI done, simulated; files ported |
+| City trip recording (F7) | `trip.py`, `pad.py` (`Watcher`), `streets.py` | `Command::StartRecordingTrip`; `Trip`, `TripStore` | UI done, simulated (F7 works in the app's own window; the global F7 hotkey in the game is not started); files ported |
 | Access cards and city trip back in | `trip.py`, `walker.py`, `lookout.py`, `bag.py`, `streets.py`, `worker.py` | `Phase::CityTrip`, `Cards`, `use_cards` setting | not started |
 | Missile labels above the game | `threats.py`, `view.py`, `overlay.py`, `worker.py` | `Snapshot.missiles`; the overlay itself is Win32 inside the engine | not started |
 | Status text above the game | `overlay.py`, `window.py` | `Overlay` setting only | not started |
 | Camera tab (field of view, distance, angle) | `zoom.py`, `camera_tab.py`, `view.py`, `window.py` | `Camera`, `Held`, `SetCamera*`, `CameraNormal` in the contract | UI done, simulated (the writer is not started) |
-| Hotkeys F7, F8, Home, F10 | `pad.py` (`Hotkeys`), `worker.py` | none | not started |
+| Hotkeys F7, F8, Home, F10 | `pad.py` (`Hotkeys`), `worker.py` | keys F7, F8, Home, F10 work only while the app's own window has focus (`ui_pages.rs`), on the simulated game | global hotkeys in the game: not started |
 | Copy report | `window.py` (`report_text`), `worker.py` (`report`, `log`) | `Snapshot.report`, `log` | UI done (name, ID and path filter in `pages.rs`; real clipboard only checked by hand) |
 | Stop on any problem, release keys, restore camera | `flight.py`, `worker.py`, `zoom.py`, `pad.py` | policy in `Cargo.toml` and `CLAUDE.md` | not started |
 

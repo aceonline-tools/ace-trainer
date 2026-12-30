@@ -30,8 +30,24 @@ Start in the main view, `fly-mini` presses Start in mini mode. The flight is the
 | --- | --- | --- | --- |
 | Main window, idle | 0.00 s (0%) | 117 MB | 49 MB |
 | Mini mode, idle | 0.00 s (0%) | 120 MB | 53 MB |
-| Flying, main view | 0.29 s (about 1%) | 118 MB | 50 MB |
-| Flying, mini mode | 0.03 s (about 0.1%) | 122 MB | 54 MB |
+| Whole simulated story, main view, 30 s | 0.29 s (about 1%) | 118 MB | 50 MB |
+| Whole simulated story, mini mode, 30 s | 0.03 s (about 0.1%) | 122 MB | 54 MB |
+
+**In flight** (CPU only; memory is as in the rows above). The "whole story" rows are **not** flight: after Start the
+simulation runs 1.5 s waiting, 6 s flying, 2 s arrived, 4 s missiles, 3 s respawn, 5 s flying, 2.5 s arrived, then
+9 s in the city (`story` in `crates/sim/src/sim.rs`), so a 30 s window from 3 s on holds only about 10 s of flight.
+Flight alone: a new `demo --state <fly|fly-mini>` process each time; 2.0 s after Start (the demo prints the state
+line right after the click) read `ps -o time=`, 5.0 s later read it again. That window lies inside the first
+flight (1.5 s to 7.5 s). Six runs each, added up (`ps` has 10 ms steps), script kept in `/tmp`, not in the repo:
+
+| In flight, 6 windows of 5 s = 30 s | CPU per run (s) | Sum | Share of one core |
+| --- | --- | --- | --- |
+| Main view | 0.09, 0.09, 0.09, 0.11, 0.11, 0.11 | 0.60 s | **2.0%** |
+| Mini mode | 0.01, 0.00, 0.01, 0.01, 0.00, 0.01 | 0.04 s | 0.13% |
+
+The main view in flight is **at the 2% limit on this Mac (2.0%, runs 1.8% to 2.2%)**, not under it. The limit is for
+Windows, with the real engine and the window closed, so this is no pass or fail; it says the main view's redraws
+in flight are the cost to watch. Mini mode is far below.
 
 Pages idle (`demo --idle 10`): Routes, Trips, Camera, Settings: 0.00 s of CPU in 10 s each.
 
@@ -40,7 +56,7 @@ gnu target): 10,631,680 bytes (10.1 MB), see `docs/rust/windows-build.md`.
 
 The two memory columns are different things. **RSS** counts every page the process maps, shared system libraries
 included. **Physical footprint** (from `footprint`, equal to `vmmap -summary` "Physical footprint") is the memory
-that belongs to this process; use it, not RSS. The CPU figure has a resolution of 10 ms; "about 1%" is 0.29 s over 30 s.
+that belongs to this process; use it, not RSS. The CPU figure has a resolution of 10 ms; "about 1%" is 0.29 s over 30 s of the whole story.
 Each number is one run of 30 s, not an average.
 
 ## Where the memory goes (`vmmap -summary`, main window idle)
@@ -65,4 +81,4 @@ The footprint is far above 20 MB. Nothing was tuned. As far as `vmmap` shows:
   (the buffers should be freed on close); the zoom loop (4 ms while the angle is held); the overlay poll; the
   `.exe` size once the engine is in.
 - Idle CPU is 0 because nothing redraws and no timer runs while nothing changes (`Publisher`). A flight redraws on
-  each new snapshot.
+  each new snapshot; that is where the main view's 2.0% above comes from.
