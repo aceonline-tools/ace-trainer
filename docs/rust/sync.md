@@ -63,8 +63,11 @@ All commands run in this worktree, with a clean `git status` (commit or set asid
        git checkout origin/main -- acetrainer tests spike run.py requirements.txt
        git commit -m "Python files equal main's again"
 
-   If main no longer has a whole folder, leave it out of the `checkout` line. For docs use the same two commands
-   with the file paths the second diff lists, never the whole `docs` folder (`docs/rust` is ours). Run the two diffs again: they must print nothing.
+   If main no longer has a path (a file or a folder: `run.py`, `requirements.txt`, a deleted doc, the old side of
+   a rename), it stays removed: leave it out of the `checkout` line, because `checkout` fails on it. To see which
+   paths main has, run `git ls-tree -r --name-only origin/main -- <path>`: it prints nothing for a path main no
+   longer has. For docs use the same two commands with the file paths the second diff lists, never the whole
+   `docs` folder (`docs/rust` is ours). Run the two diffs again: they must print nothing.
    (`README.md` may differ in a way that is main's own, take it as main has it.)
 
 6. **Check the Rust side still builds**: `scripts/check.sh` and `scripts/windows.sh`. A merge does not touch
@@ -86,8 +89,9 @@ It should not happen in Python files. What this branch changes: `crates/`, `scri
 `Cargo.*`, `rust-toolchain.toml`, `rustfmt.toml`, `.gitignore`. A conflict is possible only if `main` touches one of
 these (for example `.gitignore`, or a `CLAUDE.md` of its own).
 
-- Python file in conflict: this branch changed it by mistake. Take main's with the two commands of step 5 (`git rm` then `git checkout`, so a deletion or
-  a rename also comes over), finish the merge, and find out how the branch changed it (`git log --oneline -- <path>`).
+- Python file in conflict: this branch changed it by mistake. Take main's with the two commands of step 5
+  (`git rm` then `git checkout`, so a deletion or a rename also comes over; leave out paths main no longer has),
+  finish the merge, and find out how the branch changed it (`git log --oneline -- <path>`).
 - `.gitignore` or similar: keep both sides' lines.
 - `CLAUDE.md` from main: keep this branch's file; put anything useful from main's under a heading at the end.
 - Unsure: `git merge --abort` (safe, nothing is lost) and ask the owner.
