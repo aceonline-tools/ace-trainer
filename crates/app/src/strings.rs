@@ -183,7 +183,8 @@ pub const NAME_BAD: &str = "Tên có ký tự không dùng được";
 pub const CHOSEN: &str = "Đang chọn";
 
 pub fn recording_route(points: u32, metres: f64) -> String {
-    format!("Đang ghi: {points} điểm · {metres:.0} m")
+    // A figure and its unit never part at a line break.
+    format!("Đang ghi: {points}\u{a0}điểm · {metres:.0}\u{a0}m")
 }
 
 pub fn route_info(metres: f64, points: usize) -> String {
@@ -199,10 +200,9 @@ pub fn delete_route_ask(name: &str) -> String {
 }
 
 // Pages: city trips
-pub const TRIPS_PURPOSE: &str =
-    "Chuyến vào thành dạy ứng dụng đường đi trong thành, để nó tự dùng thẻ ra vào khi quay về.";
+pub const TRIPS_PURPOSE: &str = "Dạy ứng dụng đường đi trong thành, để nó tự dùng thẻ ra vào khi quay về.";
 pub const RECORD_TRIP: &str = "Ghi chuyến vào thành";
-pub const RECORD_TRIP_HINT: &str = "Mỗi thành cần ít nhất một chuyến. Không bắt buộc.";
+pub const RECORD_TRIP_HINT: &str = "Mỗi thành cần một chuyến để dùng thẻ.";
 pub const RECORDING_TRIP_NOW: &str = "Đang ghi, hãy đi bằng tay đến nhân vật hướng dẫn";
 pub const FORGET_TRIP: &str = "Quên chuyến";
 pub const NO_TRIP: &str = "Chưa ghi chuyến nào";

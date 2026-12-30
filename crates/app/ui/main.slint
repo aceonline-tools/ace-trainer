@@ -180,6 +180,7 @@ export component MainWindow inherits Window {
             trips := TripsPage {
                 visible: root.page == 2;
                 active: root.page == 2;
+                room: root.width - 152px;
                 t: root.t;
                 v: root.trips-view;
                 rows: root.trip-rows;

@@ -2,7 +2,7 @@
 import { AboutSlint } from "std-widgets.slint";
 import { Theme } from "theme.slint";
 import { Tone, ButtonKind, Pt, Labels, SettingsView, StepRow, LogRow } from "types.slint";
-import { Button, Card, Icon, PageShell, Select, TextField, Toggle } from "components.slint";
+import { PageButton, Card, Icon, PageShell, Select, TextField, Toggle } from "components.slint";
 
 component StepMarker inherits Rectangle {
     in property <int> state;
@@ -36,6 +36,73 @@ component StepMarker inherits Rectangle {
     }
 }
 
+/// One setup step: a marker, its title and state, and a button that goes to where it is done.
+component StepLine inherits HorizontalLayout {
+    in property <StepRow> s;
+    in property <int> n;
+    in property <string> next-text;
+    in property <bool> enabled;
+    callback go();
+    out property <Pt> mid;
+    spacing: Theme.s3;
+    StepMarker {
+        y: (parent.height - self.height) / 2;
+        state: root.s.state;
+        n: root.n;
+    }
+    VerticalLayout {
+        alignment: center;
+        spacing: 1px;
+        Text {
+            text: root.s.title;
+            color: root.s.state == 2 ? Theme.text-dim : Theme.text;
+            font-size: Theme.fs-body;
+            font-weight: root.s.state == 1 ? 700 : 400;
+            overflow: elide;
+        }
+        Text {
+            text: root.s.state == 1 ? root.next-text + " · " + root.s.status : root.s.status;
+            color: root.s.state == 0 ? Theme.good : root.s.state == 1 ? Theme.accent : Theme.text-dim;
+            font-size: Theme.fs-caption;
+            overflow: elide;
+        }
+    }
+    if root.s.go != "": VerticalLayout {
+        alignment: center;
+        horizontal-stretch: 0;
+        PageButton {
+            text: root.s.go;
+            kind: root.s.state == 1 ? ButtonKind.primary : ButtonKind.secondary;
+            enabled: root.enabled;
+            clicked => { root.go(); }
+            init => { root.mid = self.mid; }
+            changed mid => { root.mid = self.mid; }
+        }
+    }
+}
+
+/// A setting: its name and hint on the left, a short control on the right.
+component SettingRow inherits HorizontalLayout {
+    in property <string> label;
+    in property <string> hint;
+    in property <length> ctl-w: 150px;
+    spacing: Theme.s3;
+    VerticalLayout {
+        alignment: center;
+        spacing: 2px;
+        Text { text: root.label; color: Theme.text; font-size: Theme.fs-body; font-weight: 600; wrap: word-wrap; }
+        Text { text: root.hint; color: Theme.text-dim; font-size: Theme.fs-caption; wrap: word-wrap; }
+    }
+    VerticalLayout {
+        alignment: center;
+        horizontal-stretch: 0;
+        preferred-width: root.ctl-w;
+        min-width: root.ctl-w;
+        max-width: root.ctl-w;
+        @children
+    }
+}
+
 export component SettingsPage inherits Rectangle {
     in property <bool> active;
     in property <Labels> t;
@@ -60,6 +127,7 @@ export component SettingsPage inherits Rectangle {
     property <string> r-id-error;
     property <string> r-limit-error;
     property <string> r-banner;
+    property <bool> required-done: root.steps.length == 3 && root.steps[0].state == 0 && root.steps[1].state == 0;
     property <[Pt]> p-go: [{ x: -1px, y: -1px }, { x: -1px, y: -1px }, { x: -1px, y: -1px }];
 
     /// Copy `text` to the clipboard, with a text field that is never shown (a Slint text field can copy and paste
@@ -90,6 +158,9 @@ export component SettingsPage inherits Rectangle {
         { x: -1px, y: -1px }
     }
     public pure function read(id: string) -> string {
+        id == "overflow" ? root.overflow :
+        id == "scroll" ? shell.scroll-y / 1px :
+        id == "max-scroll" ? shell.max-scroll / 1px :
         id == "id-error" ? r-id-error :
         id == "limit-error" ? r-limit-error :
         id == "banner" ? r-banner :
@@ -112,6 +183,9 @@ export component SettingsPage inherits Rectangle {
         enabled: false;
     }
 
+    /// Names of the parts that need more width than they get ("" when all fit). The tour reads this.
+    out property <string> overflow: shell.too-wide ? "page " : "";
+
     shell := PageShell {
         title: root.t.nav-settings;
         note: root.v.locked ? root.t.locked : "";
@@ -133,8 +207,9 @@ export component SettingsPage inherits Rectangle {
             }
         }
 
-        // First-time setup
-        if root.v.setup: Card {
+        // First-time setup. When the required steps are done, only the optional one stays, in one line.
+        if root.v.setup && !root.required-done: Card {
+            min-width: setup-col.min-width;
             min-height: setup-col.min-height;
             setup-col := VerticalLayout {
                 padding: Theme.s4;
@@ -145,58 +220,47 @@ export component SettingsPage inherits Rectangle {
                     font-size: Theme.fs-body;
                     font-weight: 700;
                 }
-                for s[i] in root.steps: HorizontalLayout {
-                    spacing: Theme.s3;
-                    StepMarker {
-                        y: (parent.height - self.height) / 2;
-                        state: s.state;
-                        n: i + 1;
-                    }
-                    VerticalLayout {
-                        alignment: center;
-                        spacing: 1px;
-                        Text {
-                            text: s.title;
-                            color: s.state == 2 ? Theme.text-dim : Theme.text;
-                            font-size: Theme.fs-body;
-                            font-weight: s.state == 1 ? 700 : 400;
-                            overflow: elide;
-                        }
-                        Text {
-                            text: s.state == 1 ? root.t.setup-next + " · " + s.status : s.status;
-                            color: s.state == 0 ? Theme.good : s.state == 1 ? Theme.accent : Theme.text-dim;
-                            font-size: Theme.fs-caption;
-                            overflow: elide;
-                        }
-                    }
-                    if s.go != "": VerticalLayout {
-                        alignment: center;
-                        horizontal-stretch: 0;
-                        Button {
-                            text: s.go;
-                            kind: s.state == 1 ? ButtonKind.primary : ButtonKind.secondary;
-                            enabled: root.active;
-                            clicked => { root.go(i); }
-                            init => { root.p-go[i] = self.mid; }
-                            changed mid => { root.p-go[i] = self.mid; }
-                        }
-                    }
+                for s[i] in root.steps: StepLine {
+                    s: s;
+                    n: i + 1;
+                    next-text: root.t.setup-next;
+                    enabled: root.active;
+                    go => { root.go(i); }
+                    init => { root.p-go[i] = self.mid; }
+                    changed mid => { root.p-go[i] = self.mid; }
                 }
+            }
+        }
+        if root.v.setup && root.required-done: Card {
+            min-width: later-line.min-width + 2 * Theme.s4;
+            min-height: later-line.min-height + 2 * Theme.s3;
+            later-line := StepLine {
+                x: Theme.s4;
+                y: Theme.s3;
+                width: parent.width - 2 * Theme.s4;
+                s: root.steps[2];
+                n: 3;
+                next-text: root.t.setup-next;
+                enabled: root.active;
+                go => { root.go(2); }
+                init => { root.p-go[2] = self.mid; }
+                changed mid => { root.p-go[2] = self.mid; }
             }
         }
 
         // Settings
         Card {
+            min-width: gen-col.min-width;
             min-height: gen-col.min-height;
             gen-col := VerticalLayout {
                 padding: Theme.s4;
-                spacing: Theme.s4;
-                VerticalLayout {
-                    spacing: Theme.s1;
-                    Text { text: root.t.character-id; color: Theme.text; font-size: Theme.fs-body; font-weight: 600; }
-                    Text { text: root.t.character-id-hint; color: Theme.text-dim; font-size: Theme.fs-caption; wrap: word-wrap; }
+                spacing: Theme.s3;
+                SettingRow {
+                    label: root.t.character-id;
+                    hint: root.t.character-id-hint;
                     id-field := TextField {
                         value: root.v.id;
+                        inline-error: false;
                         enabled: root.active && !root.v.locked;
                         check(s) => { root.check-id(s) }
                         commit(s) => { root.set-id(s); }
@@ -206,12 +270,14 @@ export component SettingsPage inherits Rectangle {
                         changed has-focus => { root.typing-now = self.has-focus || limit-field.has-focus; }
                     }
                 }
-                VerticalLayout {
-                    spacing: Theme.s1;
-                    Text { text: root.t.return-limit; color: Theme.text; font-size: Theme.fs-body; font-weight: 600; }
-                    Text { text: root.t.return-limit-hint; color: Theme.text-dim; font-size: Theme.fs-caption; wrap: word-wrap; }
+                if id-field.error != "": Text { text: id-field.error; color: Theme.danger; font-size: Theme.fs-caption; wrap: word-wrap; }
+                SettingRow {
+                    label: root.t.return-limit;
+                    hint: root.t.return-limit-hint;
+                    ctl-w: 90px;
                     limit-field := TextField {
                         value: root.v.returns;
+                        inline-error: false;
                         enabled: root.active && !root.v.locked;
                         check(s) => { root.check-limit(s) }
                         commit(s) => { root.set-limit(s); }
@@ -221,6 +287,7 @@ export component SettingsPage inherits Rectangle {
                         changed has-focus => { root.typing-now = self.has-focus || id-field.has-focus; }
                     }
                 }
+                if limit-field.error != "": Text { text: limit-field.error; color: Theme.danger; font-size: Theme.fs-caption; wrap: word-wrap; }
                 VerticalLayout {
                     spacing: Theme.s1;
                     cards := Toggle {
@@ -237,9 +304,9 @@ export component SettingsPage inherits Rectangle {
                         wrap: word-wrap;
                     }
                 }
-                VerticalLayout {
-                    spacing: Theme.s1;
-                    Text { text: root.t.overlay; color: Theme.text; font-size: Theme.fs-body; font-weight: 600; }
+                SettingRow {
+                    label: root.t.overlay;
+                    ctl-w: 170px;
                     overlay := Select {
                         items: root.overlay-names;
                         index: root.v.overlay;
@@ -252,6 +319,7 @@ export component SettingsPage inherits Rectangle {
 
         // The log and the report
         Card {
+            min-width: log-col.min-width;
             min-height: log-col.min-height;
             log-col := VerticalLayout {
                 padding: Theme.s4;
@@ -268,7 +336,7 @@ export component SettingsPage inherits Rectangle {
                         horizontal-stretch: 0;
                         preferred-width: copy-btn.min-width;
                         min-width: copy-btn.min-width;
-                        copy-btn := Button {
+                        copy-btn := PageButton {
                             text: root.v.copy-text;
                             enabled: root.active;
                             clicked => { root.copy-report(); }
@@ -318,6 +386,7 @@ export component SettingsPage inherits Rectangle {
 
         // About, with the attribution that the Slint licence asks for (docs/rust/slint-licence.md)
         Card {
+            min-width: about-col.min-width;
             min-height: about-col.min-height;
             about-col := VerticalLayout {
                 padding: Theme.s4;

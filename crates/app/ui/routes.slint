@@ -1,7 +1,7 @@
 // The routes page: record, choose, rename, delete, and the shape of the chosen route seen from above.
 import { Theme } from "theme.slint";
 import { Tone, ButtonKind, Pt, Labels, RoutesView, RouteRow, MapGeom, Ship2d } from "types.slint";
-import { Button, Card, Chip, Icon, PageShell, TextField } from "components.slint";
+import { PageButton, Card, Chip, Icon, PageShell, Scroller, TextField } from "components.slint";
 
 /// The route drawn from above. The shape is a Path in a box with the shape's own aspect ratio, so nothing is
 /// stretched; the ship and the end marks are placed as fractions of that box.
@@ -10,7 +10,9 @@ export component MapBox inherits Rectangle {
     in property <Ship2d> ship;
     property <float> aspect: max(0.05, geom.aspect);
     // The largest box of that aspect that fits.
-    property <length> bw: min(self.width, self.height * root.aspect);
+    // Room around the drawing, so the marks at its ends do not touch the edge.
+    property <length> margin: 18px;
+    property <length> bw: min(self.width - 2 * root.margin, (self.height - 2 * root.margin) * root.aspect);
     property <length> bh: root.bw / root.aspect;
     property <length> mark: 12px;
     background: Theme.bg;
@@ -46,66 +48,63 @@ export component MapBox inherits Rectangle {
             border-width: 2.5px;
             border-color: Theme.good;
         }
-        // The last point: a filled square.
-        Rectangle {
-            x: root.geom.ex * parent.width - self.width / 2;
-            y: root.geom.ey * parent.height - self.height / 2;
-            width: root.mark - 2px;
-            height: root.mark - 2px;
-            border-radius: 2px;
-            background: Theme.text;
-        }
         // The ship: a filled dot with a soft ring. Only this moves while it flies.
         if root.ship.on: Rectangle {
             x: root.ship.x * parent.width - self.width / 2;
             y: root.ship.y * parent.height - self.height / 2;
-            width: root.mark + 8px;
-            height: root.mark + 8px;
-            border-radius: (root.mark + 8px) / 2;
-            background: Theme.warn.with-alpha(0.25);
+            width: root.mark + 12px;
+            height: root.mark + 12px;
+            border-radius: (root.mark + 12px) / 2;
+            background: Theme.warn.with-alpha(0.3);
+            border-width: 1.5px;
+            border-color: Theme.warn;
             Rectangle {
-                width: root.mark - 2px;
-                height: root.mark - 2px;
-                border-radius: (root.mark - 2px) / 2;
+                width: root.mark - 4px;
+                height: root.mark - 4px;
+                border-radius: (root.mark - 4px) / 2;
                 background: Theme.warn;
             }
+        }
+        // The last point: a filled square with a dark edge, drawn above the ship so that it stays readable when the
+        // ship is there; the ship's ring shows around it.
+        Rectangle {
+            x: root.geom.ex * parent.width - self.width / 2;
+            y: root.geom.ey * parent.height - self.height / 2;
+            width: root.mark;
+            height: root.mark;
+            border-radius: 3px;
+            background: Theme.text;
+            border-width: 2px;
+            border-color: Theme.bg;
         }
     }
 }
 
-component Legend inherits VerticalLayout {
+component LegendItem inherits HorizontalLayout {
+    in property <string> text;
+    in property <int> kind;
+    spacing: Theme.s1;
+    Rectangle {
+        width: 10px;
+        y: (parent.height - self.height) / 2;
+        height: 10px;
+        border-radius: root.kind == 2 ? 2px : 5px;
+        border-width: root.kind == 0 ? 2px : 0px;
+        border-color: Theme.good;
+        background: root.kind == 1 ? Theme.text : root.kind == 2 ? Theme.warn : transparent;
+    }
+    Text { text: root.text; color: Theme.text-dim; font-size: Theme.fs-caption; vertical-alignment: center; }
+}
+
+/// One row: start, end, and the ship when it is drawn.
+component Legend inherits HorizontalLayout {
     in property <Labels> t;
     in property <bool> ship;
-    spacing: Theme.s1;
-    HorizontalLayout {
-        spacing: Theme.s3;
-        alignment: start;
-        HorizontalLayout {
-            spacing: Theme.s1;
-            Rectangle {
-                width: 10px; height: 10px; y: (parent.height - self.height) / 2;
-                border-radius: 5px; border-width: 2px; border-color: Theme.good;
-            }
-            Text { text: root.t.start-point; color: Theme.text-dim; font-size: Theme.fs-caption; vertical-alignment: center; }
-        }
-        HorizontalLayout {
-            spacing: Theme.s1;
-            Rectangle {
-                width: 9px; height: 9px; y: (parent.height - self.height) / 2;
-                border-radius: 2px; background: Theme.text;
-            }
-            Text { text: root.t.end-point; color: Theme.text-dim; font-size: Theme.fs-caption; vertical-alignment: center; }
-        }
-    }
-    if root.ship: HorizontalLayout {
-        spacing: Theme.s1;
-        alignment: start;
-        Rectangle {
-            width: 10px; height: 10px; y: (parent.height - self.height) / 2;
-            border-radius: 5px; background: Theme.warn;
-        }
-        Text { text: root.t.ship; color: Theme.text-dim; font-size: Theme.fs-caption; vertical-alignment: center; }
-    }
+    spacing: Theme.s4;
+    alignment: start;
+    LegendItem { text: root.t.start-point; kind: 0; }
+    LegendItem { text: root.t.end-point; kind: 1; }
+    if root.ship: LegendItem { text: root.t.ship; kind: 2; }
 }
 
 component RouteListRow inherits Rectangle {
@@ -186,7 +185,7 @@ export component RoutesPage inherits Rectangle {
     property <bool> confirming: false;
     /// The room the page has (the window's width without the side bar), not what its own layout makes of it.
     in property <length> room;
-    property <bool> wide: root.room > 500px;
+    property <bool> wide: root.room > 550px;
     // Places and words of the parts that are not always there, for the tour (each reports itself).
     property <Pt> p-row0;
     property <Pt> p-name;
@@ -234,6 +233,7 @@ export component RoutesPage inherits Rectangle {
         id == "rename-error" ? r-rename-error :
         id == "ask" ? r-ask :
         id == "name-text" ? name-text :
+        id == "overflow" ? root.overflow :
         id == "record-button" ? rec-btn.text :
         id == "record-enabled" ? (rec-btn.enabled ? "1" : "0") :
         id == "delete-enabled" ? (r-delete-on ? "1" : "0") :
@@ -241,12 +241,17 @@ export component RoutesPage inherits Rectangle {
         id == "confirm-open" ? (root.confirming ? "1" : "0") :
         ""
     }
-    /// A text of the page is cut with "...".
-    out property <bool> text-cut: status-text.preferred-width > status-text.width + 0.5px;
+    /// A text of the page is cut with "...". None can be: the status wraps, and the names that are elided are meant to.
+    out property <bool> text-cut: false;
+
+    /// Names of the parts that need more width than they get ("" when all fit). Names that are elided on purpose are
+    /// not counted. The tour reads this.
+    out property <string> overflow: shell.too-wide ? "page " : "";
 
     shell := PageShell {
         title: root.t.nav-routes;
         note: root.v.locked ? root.t.locked : "";
+        fill: true;
 
         if root.v.locked: Rectangle {
             background: Theme.tone-soft(Tone.warn);
@@ -267,13 +272,16 @@ export component RoutesPage inherits Rectangle {
 
         // Record
         Card {
+            min-width: rec-col.min-width;
             min-height: rec-col.min-height;
             rec-col := VerticalLayout {
                 padding: Theme.s4;
                 spacing: Theme.s3;
-                HorizontalLayout {
+                GridLayout {
                     spacing: Theme.s3;
                     VerticalLayout {
+                        row: 0;
+                        col: 0;
                         spacing: Theme.s1;
                         alignment: center;
                         status-text := Text {
@@ -281,7 +289,7 @@ export component RoutesPage inherits Rectangle {
                             color: Theme.text;
                             font-size: Theme.fs-body;
                             font-weight: 700;
-                            overflow: elide;
+                            wrap: word-wrap;
                         }
                         hint-text := Text {
                             text: root.v.record-hint;
@@ -290,17 +298,23 @@ export component RoutesPage inherits Rectangle {
                             wrap: word-wrap;
                         }
                     }
+                    // Beside the text, or under it when the page is narrow.
                     VerticalLayout {
+                        row: root.wide ? 0 : 1;
+                        col: root.wide ? 1 : 0;
                         alignment: center;
                         horizontal-stretch: 0;
                         preferred-width: rec-btn.min-width;
                         min-width: rec-btn.min-width;
-                        rec-btn := Button {
-                            text: root.v.record-text;
-                            hotkey: root.v.record-hotkey;
-                            kind: ButtonKind.primary;
-                            enabled: root.active && root.v.record-enabled;
-                            clicked => { root.record(); }
+                        HorizontalLayout {
+                            alignment: end;
+                            rec-btn := PageButton {
+                                text: root.v.record-text;
+                                hotkey: root.v.record-hotkey;
+                                kind: ButtonKind.primary;
+                                enabled: root.active && root.v.record-enabled;
+                                clicked => { root.record(); }
+                            }
                         }
                     }
                 }
@@ -334,26 +348,32 @@ export component RoutesPage inherits Rectangle {
 
         if !root.v.empty || root.v.recording: GridLayout {
             spacing: Theme.s3;
+            vertical-stretch: 1;
             // The list
             Card {
                 row: 0;
                 col: 0;
-                horizontal-stretch: 2;
-                min-width: 180px;
+                horizontal-stretch: 1;
+                preferred-width: 0px;
+                min-width: max(180px, list-col.min-width);
                 min-height: list-col.min-height;
                 list-col := VerticalLayout {
                     padding: Theme.s2;
                     spacing: Theme.s1;
-                    alignment: start;
-                    Text {
-                        text: root.t.route-list;
-                        color: Theme.text-dim;
-                        font-size: Theme.fs-caption;
-                        height: 22px;
-                        vertical-alignment: center;
-                        horizontal-alignment: left;
+                    // The title lines up with the text of the other cards (card padding s2 + s2 = s4).
+                    HorizontalLayout {
+                        padding-left: Theme.s2;
+                        height: 24px;
+                        Text {
+                            text: root.t.route-list;
+                            color: Theme.text-dim;
+                            font-size: Theme.fs-caption;
+                            vertical-alignment: center;
+                        }
                     }
-                    VerticalLayout {
+                    Scroller {
+                        min-height: root.wide ? 80px : 160px;
+                        vertical-stretch: 1;
                         for r[i] in root.rows: RouteListRow {
                             item: r;
                             enabled: root.active && !root.v.locked;
@@ -368,12 +388,13 @@ export component RoutesPage inherits Rectangle {
             Card {
                 row: root.wide ? 0 : 1;
                 col: root.wide ? 1 : 0;
-                horizontal-stretch: 3;
-                min-width: 200px;
+                horizontal-stretch: 1;
+                preferred-width: 0px;
+                min-width: max(200px, map-col.min-width);
                 min-height: map-col.min-height;
                 map-col := VerticalLayout {
                     padding: Theme.s4;
-                    spacing: Theme.s2;
+                    spacing: Theme.s3;
                     if !root.v.recording && root.renaming: VerticalLayout {
                         spacing: Theme.s2;
                         rename-field := TextField {
@@ -391,14 +412,14 @@ export component RoutesPage inherits Rectangle {
                         HorizontalLayout {
                             spacing: Theme.s2;
                             alignment: end;
-                            Button {
+                            PageButton {
                                 text: root.t.cancel;
                                 enabled: root.active;
                                 clicked => { root.renaming = false; }
                                 init => { root.p-cancel = self.mid; }
                                 changed mid => { root.p-cancel = self.mid; }
                             }
-                            Button {
+                            PageButton {
                                 text: root.t.save-name;
                                 kind: ButtonKind.primary;
                                 enabled: root.active && !root.v.locked;
@@ -437,14 +458,14 @@ export component RoutesPage inherits Rectangle {
                     if !root.v.recording && !root.renaming && root.v.has-chosen && !root.confirming: HorizontalLayout {
                         spacing: Theme.s2;
                         alignment: end;
-                        Button {
+                        PageButton {
                             text: root.t.rename;
                             enabled: root.active && !root.v.locked;
                             clicked => { root.renaming = true; }
                             init => { root.p-rename = self.mid; }
                             changed mid => { root.p-rename = self.mid; }
                         }
-                        Button {
+                        PageButton {
                             text: root.t.delete;
                             kind: ButtonKind.danger;
                             enabled: root.active && !root.v.locked;
@@ -467,14 +488,14 @@ export component RoutesPage inherits Rectangle {
                         HorizontalLayout {
                             spacing: Theme.s2;
                             alignment: end;
-                            Button {
+                            PageButton {
                                 text: root.t.keep;
                                 enabled: root.active;
                                 clicked => { root.confirming = false; }
                                 init => { root.p-no = self.mid; }
                                 changed mid => { root.p-no = self.mid; }
                             }
-                            Button {
+                            PageButton {
                                 text: root.t.delete;
                                 kind: ButtonKind.danger;
                                 enabled: root.active && !root.v.locked;

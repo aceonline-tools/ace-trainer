@@ -573,7 +573,7 @@ mod tests {
         let v = routes_view(&snap);
         assert!(v.recording && v.record_enabled && !v.locked);
         assert_eq!(v.record_text, s::SAVE_ROUTE);
-        assert_eq!(v.status, "Đang ghi: 9 điểm · 420 m");
+        assert_eq!(v.status, "Đang ghi: 9\u{a0}điểm · 420\u{a0}m");
         // The trip page is locked then, and says why.
         let t = trips_view(&snap);
         assert!(!t.record_enabled && t.why == s::BUSY_ROUTE_WHY);

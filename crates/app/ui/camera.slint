@@ -1,7 +1,7 @@
 // The camera page: three values of the game's view, each with its own on/off, a slider and a typed number.
 import { Theme } from "theme.slint";
 import { Tone, ButtonKind, Pt, Labels, CameraView, CamRow } from "types.slint";
-import { Button, Card, PageShell, Slider, TextField, Toggle } from "components.slint";
+import { PageButton, Card, PageShell, Slider, TextField, Toggle } from "components.slint";
 
 export component CameraPage inherits Rectangle {
     in property <bool> active;
@@ -35,7 +35,17 @@ export component CameraPage inherits Rectangle {
         id == "normal" ? normal-btn.mid :
         { x: -1px, y: -1px }
     }
+    /// "ok" when the fill of slider `i` starts at its left edge and ends at the handle's middle; else where they are.
+    property <[length]> p-fill-from: [0px, 0px, 0px];
+    property <[length]> p-fill-to: [0px, 0px, 0px];
+    property <[length]> p-knob-mid: [0px, 0px, 0px];
+    pure function sliders-ok(i: int) -> string {
+        abs(p-fill-from[i] / 1px) < 0.6 && abs((p-fill-to[i] - p-knob-mid[i]) / 1px) < 0.6 ? "ok" :
+        "fill starts at " + round(p-fill-from[i] / 1px) + ", ends at " + round(p-fill-to[i] / 1px) + ", handle middle at " + round(p-knob-mid[i] / 1px)
+    }
     public pure function read(id: string, i: int) -> string {
+        id == "overflow" ? root.overflow :
+        id == "slider-fill" ? sliders-ok(i) :
         id == "text" ? r-text[i] :
         id == "error" ? r-error[i] :
         id == "note" ? note.text :
@@ -44,10 +54,14 @@ export component CameraPage inherits Rectangle {
         ""
     }
 
+    /// Names of the parts that need more width than they get ("" when all fit). The tour reads this.
+    out property <string> overflow: shell.too-wide ? "page " : "";
+
     shell := PageShell {
         title: root.t.nav-camera;
 
         Card {
+            min-width: col.min-width;
             min-height: col.min-height;
             col := VerticalLayout {
                 padding: Theme.s4;
@@ -76,7 +90,7 @@ export component CameraPage inherits Rectangle {
                             enabled: root.active;
                             check(s) => { root.check(i, s) }
                             commit(s) => { root.commit(i, s); }
-                            init => { root.p-field[i] = self.mid; }
+                            init => { root.p-field[i] = self.mid; root.r-text[i] = self.text; root.r-error[i] = self.error; }
                             changed mid => { root.p-field[i] = self.mid; }
                             changed text => { root.r-text[i] = self.text; }
                             changed error => { root.r-error[i] = self.error; }
@@ -89,8 +103,11 @@ export component CameraPage inherits Rectangle {
                         enabled: root.active;
                         moved(p) => { root.slide(i, p); }
                         released => { root.release(i); }
-                        init => { root.p-slider[i] = self.mid; root.p-slider-x[i] = self.track-x; root.p-slider-w[i] = self.track-w; }
+                        init => { root.p-slider[i] = self.mid; root.p-slider-x[i] = self.track-x; root.p-slider-w[i] = self.track-w; root.p-fill-from[i] = self.fill-from; root.p-fill-to[i] = self.fill-to; root.p-knob-mid[i] = self.knob-mid; }
                         changed mid => { root.p-slider[i] = self.mid; root.p-slider-x[i] = self.track-x; root.p-slider-w[i] = self.track-w; }
+                        changed fill-from => { root.p-fill-from[i] = self.fill-from; }
+                        changed fill-to => { root.p-fill-to[i] = self.fill-to; }
+                        changed knob-mid => { root.p-knob-mid[i] = self.knob-mid; }
                     }
                     Text {
                         text: r.hint;
@@ -119,7 +136,7 @@ export component CameraPage inherits Rectangle {
 
         HorizontalLayout {
             alignment: start;
-            normal-btn := Button {
+            normal-btn := PageButton {
                 text: root.t.cam-normal;
                 enabled: root.active;
                 clicked => { root.normal(); }

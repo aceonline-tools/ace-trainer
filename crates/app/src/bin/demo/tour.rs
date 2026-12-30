@@ -5,6 +5,8 @@
 //! To add a step: push a `Step` in `steps()`. Find what to click with `Target` (the elements say where they are),
 //! never with numbers.
 
+mod look;
+
 use acetrainer_app::{App, DemoBar, Target, strings as s, view};
 use acetrainer_core::{Command, Engine, MainButton, Phase, Snapshot};
 use acetrainer_sim::{Scene, SimEngine};
@@ -23,7 +25,7 @@ const DELAY: Duration = Duration::from_millis(250);
 /// After a check holds, the look settles (hover fades) before the picture is taken.
 const SETTLE: Duration = Duration::from_millis(200);
 /// The whole run.
-const TOTAL: Duration = Duration::from_secs(180);
+const TOTAL: Duration = Duration::from_secs(420);
 const LONG_NAME: &str = "Đường bay rất dài từ bãi huấn luyện phía đông đến đảo cuối cùng";
 
 type Res = Result<(), String>;
@@ -1199,6 +1201,17 @@ fn steps() -> Vec<Step> {
     ));
 
     v.extend(page_steps());
+    v.extend(look::steps());
+    v.push(step(
+        "back to the train view and the normal size",
+        |c| {
+            c.app.with_window(|w| w.set_size(LogicalSize::new(720.0, 520.0)));
+            c.scene(Scene::Idle)?;
+            c.click(Target::Nav(0))
+        },
+        |c| expect(c.app.page() == 0 && c.size() == (720.0, 520.0), "page or size"),
+        None,
+    ));
 
     // The demo strip, once.
     v.push(step(

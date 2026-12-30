@@ -1,7 +1,7 @@
 // The city trips page: what is recorded for each city, record a trip, forget the trips of a city.
 import { Theme } from "theme.slint";
 import { Tone, ButtonKind, Pt, Labels, TripsView, TripRow } from "types.slint";
-import { Button, Card, PageShell } from "components.slint";
+import { PageButton, Card, PageShell } from "components.slint";
 
 export component TripsPage inherits Rectangle {
     in property <bool> active;
@@ -11,6 +11,9 @@ export component TripsPage inherits Rectangle {
     callback record();
     callback forget(int);
     out property <bool> scrolls: shell.scrolls;
+    /// The room the page has (the window's width without the side bar).
+    in property <length> room;
+    property <bool> wide: root.room > 550px;
     property <int> confirming: -1;
     // Places of the parts that are not always there, for the tour (each reports itself).
     property <[Pt]> p-forget: [{ x: -1px, y: -1px }, { x: -1px, y: -1px }, { x: -1px, y: -1px }];
@@ -32,6 +35,7 @@ export component TripsPage inherits Rectangle {
         { x: -1px, y: -1px }
     }
     public pure function read(id: string, i: int) -> string {
+        id == "overflow" ? root.overflow :
         id == "banner" ? r-banner :
         id == "hint" ? hint-text.text :
         id == "purpose" ? purpose.text :
@@ -43,6 +47,11 @@ export component TripsPage inherits Rectangle {
         id == "count" ? (root.rows.length > i ? root.rows[i].status : "") :
         ""
     }
+    /// Names of the parts that need more width than they get ("" when all fit). The tour reads this.
+    out property <string> overflow:
+        (shell.too-wide ? "page " : "") +
+        (purpose.preferred-width > 0px && purpose.min-width > purpose.width + 0.5px ? "purpose " : "");
+
     shell := PageShell {
         title: root.t.nav-trips;
         note: root.v.locked ? root.t.locked : "";
@@ -72,11 +81,14 @@ export component TripsPage inherits Rectangle {
         }
 
         Card {
+            min-width: rec-col.min-width;
             min-height: rec-col.min-height;
-            rec-col := HorizontalLayout {
+            rec-col := GridLayout {
                 padding: Theme.s4;
                 spacing: Theme.s3;
                 VerticalLayout {
+                    row: 0;
+                    col: 0;
                     alignment: center;
                     spacing: Theme.s1;
                     hint-text := Text {
@@ -87,23 +99,30 @@ export component TripsPage inherits Rectangle {
                         wrap: word-wrap;
                     }
                 }
+                // Beside the text, or under it when the page is narrow.
                 VerticalLayout {
+                    row: root.wide ? 0 : 1;
+                    col: root.wide ? 1 : 0;
                     alignment: center;
                     horizontal-stretch: 0;
                     preferred-width: rec-btn.min-width;
                     min-width: rec-btn.min-width;
-                    rec-btn := Button {
-                        text: root.v.record-text;
-                        hotkey: root.v.record-hotkey;
-                        kind: root.v.recording ? ButtonKind.secondary : ButtonKind.primary;
-                        enabled: root.active && root.v.record-enabled;
-                        clicked => { root.record(); }
+                    HorizontalLayout {
+                        alignment: end;
+                        rec-btn := PageButton {
+                            text: root.v.record-text;
+                            hotkey: root.v.record-hotkey;
+                            kind: root.v.recording ? ButtonKind.secondary : ButtonKind.primary;
+                            enabled: root.active && root.v.record-enabled;
+                            clicked => { root.record(); }
+                        }
                     }
                 }
             }
         }
 
         for r[i] in root.rows: Card {
+            min-width: city-col.min-width;
             min-height: city-col.min-height;
             city-col := VerticalLayout {
                 padding: Theme.s4;
@@ -132,7 +151,7 @@ export component TripsPage inherits Rectangle {
                         horizontal-stretch: 0;
                         preferred-width: fg-btn.min-width;
                         min-width: fg-btn.min-width;
-                        fg-btn := Button {
+                        fg-btn := PageButton {
                             text: root.t.forget-trip;
                             enabled: root.active && !root.v.locked && r.has;
                             clicked => { root.confirming = i; }
@@ -155,14 +174,14 @@ export component TripsPage inherits Rectangle {
                     HorizontalLayout {
                         spacing: Theme.s2;
                         alignment: end;
-                        Button {
+                        PageButton {
                             text: root.t.keep;
                             enabled: root.active;
                             clicked => { root.confirming = -1; }
                             init => { root.p-no[i] = self.mid; }
                             changed mid => { root.p-no[i] = self.mid; }
                         }
-                        Button {
+                        PageButton {
                             text: root.t.delete;
                             kind: ButtonKind.danger;
                             enabled: root.active && !root.v.locked;

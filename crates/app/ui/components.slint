@@ -96,8 +96,15 @@ export component Button inherits Rectangle {
     property <color> base: !root.enabled ? Theme.surface-2 : root.kind == ButtonKind.primary ? Theme.accent : root.kind == ButtonKind.danger ? #f2747424 : Theme.surface-2;
     property <color> fg: !root.enabled ? Theme.text-dim : root.kind == ButtonKind.primary ? Theme.on-accent : root.kind == ButtonKind.danger ? Theme.danger : Theme.text;
 
+    /// A button that hugs its text (the buttons of the pages): never wider than the text needs, but at least `min-w`, so
+    /// buttons of a row with short texts are equally wide. The main view's buttons stretch.
+    in property <bool> hugs: false;
+    in property <length> min-w: 96px;
+    property <length> hug: max(root.min-w, row.preferred-width);
     height: Theme.control-h;
-    min-width: row.preferred-width;
+    min-width: root.hugs ? root.hug : row.preferred-width;
+    preferred-width: root.hugs ? root.hug : row.preferred-width;
+    max-width: root.hugs ? root.hug : 100000px;
     border-radius: Theme.radius;
     border-width: 1px;
     border-color: !root.enabled ? Theme.border : root.kind == ButtonKind.danger ? Theme.danger : root.kind == ButtonKind.primary ? root.base : Theme.border;
@@ -166,6 +173,11 @@ export component Button inherits Rectangle {
         }
         clicked => { root.clicked(); }
     }
+}
+
+/// The button of a page: hugs its text.
+export component PageButton inherits Button {
+    hugs: true;
 }
 
 /// A small square button with only an icon (the way back in mini mode).
@@ -568,6 +580,8 @@ export component TextField inherits Rectangle {
     in property <string> suffix;
     in property <bool> enabled: true;
     in property <bool> right: false;
+    /// The reason is drawn under the field. Off where the field is short: the owner draws `error` where there is room.
+    in property <bool> inline-error: true;
     /// Leaving the field with a valid text accepts it (settings). Off where only Enter or a button should act.
     in property <bool> commit-on-leave: true;
     /// Show the reason as soon as something is typed (else only after the text was accepted or left).
@@ -581,7 +595,7 @@ export component TextField inherits Rectangle {
     out property <bool> dirty;
     out property <Pt> mid: { x: input-box.absolute-position.x + input-box.width / 2, y: input-box.absolute-position.y + input-box.height / 2 };
     /// The reason is under the field, in the field's own height: the owner reserves nothing.
-    min-height: Theme.control-h + (root.error != "" ? 20px : 0px);
+    min-height: Theme.control-h + (root.inline-error && root.error != "" ? 20px : 0px);
     preferred-width: 120px;
 
     public function select-all() { input.select-all(); }
@@ -615,9 +629,12 @@ export component TextField inherits Rectangle {
             HorizontalLayout {
                 padding-left: Theme.s3;
                 padding-right: Theme.s3;
-                spacing: Theme.s2;
+                spacing: root.suffix != "" ? 4px : Theme.s2;
                 Rectangle {
+                    horizontal-stretch: 1;
                     FocusScope {
+                        width: parent.width;
+                        height: parent.height;
                         focus-on-tab-navigation: false;
                         focus-on-click: false;
                         enabled: root.enabled;
@@ -658,6 +675,7 @@ export component TextField inherits Rectangle {
                     }
                 }
                 if root.suffix != "": Text {
+                    horizontal-stretch: 0;
                     text: root.suffix;
                     color: Theme.text-dim;
                     font-size: Theme.fs-body;
@@ -665,7 +683,7 @@ export component TextField inherits Rectangle {
                 }
             }
         }
-        if root.error != "": Text {
+        if root.inline-error && root.error != "": Text {
             text: root.error;
             color: Theme.danger;
             font-size: Theme.fs-caption;
@@ -692,6 +710,11 @@ export component Slider inherits Rectangle {
     out property <Pt> mid: { x: root.absolute-position.x + root.width / 2, y: root.absolute-position.y + root.height / 2 };
     out property <length> track-x: root.absolute-position.x;
     out property <length> track-w: root.width;
+    /// What is drawn, measured from the elements (the tour checks them): where the fill starts and ends, and where the
+    /// handle's middle is, all from the slider's left edge. The fill must start at 0 and end at the handle's middle.
+    out property <length> fill-from: fill.absolute-position.x - root.absolute-position.x;
+    out property <length> fill-to: fill.absolute-position.x + fill.width - root.absolute-position.x;
+    out property <length> knob-mid: handle.absolute-position.x + handle.width / 2 - root.absolute-position.x;
     property <length> knob: 18px;
     property <float> p: min(1.0, max(0.0, root.pos));
 
@@ -705,7 +728,7 @@ export component Slider inherits Rectangle {
         height: 4px;
         border-radius: 2px;
         background: Theme.border;
-        Rectangle {
+        fill := Rectangle {
             x: 0px;
             y: 0px;
             width: root.knob / 2 + (parent.width - root.knob) * root.p;
@@ -714,7 +737,7 @@ export component Slider inherits Rectangle {
             background: root.on ? Theme.accent : Theme.text-dim;
         }
     }
-    Rectangle {
+    handle := Rectangle {
         x: (root.width - root.knob) * root.p;
         y: (parent.height - self.height) / 2;
         width: root.knob;
@@ -769,13 +792,41 @@ export component Slider inherits Rectangle {
     }
 }
 
+/// A list that scrolls inside its box when it is taller; a thin bar shows only then.
+export component Scroller inherits Rectangle {
+    out property <bool> scrolls: flick.content-height > flick.height + 1px;
+    clip: true;
+    flick := Flickable {
+        width: parent.width;
+        height: parent.height;
+        VerticalLayout {
+            alignment: start;
+            @children
+        }
+    }
+    Rectangle {
+        x: parent.width - 4px;
+        y: 2px + (parent.height - 4px) * (-flick.content-y / flick.content-height);
+        width: 3px;
+        height: (parent.height - 4px) * min(1.0, flick.height / flick.content-height);
+        border-radius: 2px;
+        background: Theme.border;
+        visible: root.scrolls;
+    }
+}
+
 /// The frame of a page: a title, and a scroll area that shows its bar only when the content is taller than the page.
 export component PageShell inherits Rectangle {
     in property <string> title;
     in property <string> note;
+    /// The content grows to the bottom of the page when it is shorter (a part with `vertical-stretch` takes the room).
+    in property <bool> fill: false;
     /// The content is taller than the page.
     out property <bool> scrolls: flick.content-height > flick.height + 1px;
     out property <length> scroll-y: -flick.content-y;
+    out property <length> max-scroll: max(0px, flick.content-height - flick.height);
+    /// The content needs more width than the page gives it (the tour checks this).
+    out property <bool> too-wide: content.min-width > flick.width + 0.5px;
     public function scroll-to(y: length) { flick.content-y = -max(0px, min(y, flick.content-height - flick.height)); }
     Rectangle {
         Rectangle {
@@ -792,12 +843,16 @@ export component PageShell inherits Rectangle {
             y: 0px;
             width: parent.width;
             height: parent.height;
-            VerticalLayout {
+            content := VerticalLayout {
                 padding: Theme.s4;
                 padding-left: Theme.s5;
                 padding-right: Theme.s5;
                 spacing: Theme.s3;
-                alignment: start;
+                alignment: root.fill ? stretch : start;
+                x: 0px;
+                y: 0px;
+                width: flick.width;
+                height: root.fill ? max(self.min-height, flick.height) : self.preferred-height;
                 HorizontalLayout {
                     spacing: Theme.s3;
                     Text {
