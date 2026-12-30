@@ -1,0 +1,685 @@
+import math
+import queue
+import random
+import unittest
+
+from acetrainer.game import GameError
+from acetrainer.route import Route
+from acetrainer.streets import Streets, Trip, flat
+from acetrainer.trip import CODES, TripRecorder, without_card
+from tests.fake_city import (CITY, END, ENTRY, FLOORS, HIGH, LOW, NPC, SLOT, TICK, TRAINING, WINDOW, FakeCity, floor)
+from tests.test_worker import Rig
+
+WAY = [(909, 5236), (921, 5290), (928, 5350), (935, 5420), (975, 5520), (1075, 5530), (1175, 5545), (1212, 5575),
+       (1214.3, 5627)]
+SPOT = (4000.0, 900.0, 7000.0)
+ROUTE = Route("training", TRAINING, [(800, 1000, 9440), (1500, 1000, 8600), (2500, 950, 7800), SPOT])
+
+
+class CityRig(Rig):
+    """The whole app against the fake city. hand_* is the player."""
+
+    def __init__(self, **city):
+        super().__init__()
+        self.game, self.found, self.watching = FakeCity(**city), [], False
+        w = self.worker
+        w._make_pad, w._hotkeys, w._now = lambda pid: self.game, self.game.hotkeys, lambda: self.game.t
+        w._make_camera, w._make_watcher = lambda mem: self, self._watch
+        w._make_bag = lambda mem, ship: self
+        w.choose(ROUTE, [ROUTE])
+        self.run(0.2)
+
+    # the camera is read through read(), like the ship, so give each its own object
+    def connect(self, ident):
+        memory, _ = super().connect(ident)
+        rig = self
+
+        class Ship:
+            refused, address = "", 0x5000
+
+            def read(self):
+                return None if rig.gone else rig.game.state()
+        return memory, Ship()
+
+    def read(self):
+        return self.game.read_camera()
+
+    def items(self):
+        return self.game.read_items()
+
+    def window(self):
+        return self.game.read_window()
+
+    def _watch(self, pad):
+        rig, self.watching = self, True
+
+        class Watcher:
+            def take(self):
+                out, rig.found = rig.found, []
+                return out
+
+            def close(self):
+                rig.watching = False
+        return Watcher()
+
+    def hand_click(self, x, y, wait=0.6):
+        self.found.append((self.game.t, "left", x, y))
+        self.game.click(x, y)
+        self.run(wait)
+
+    def hand_key(self, name, wait=0.6):
+        self.found.append((self.game.t, name, 0.5, 0.5))
+        self.game.tap(CODES[name])
+        self.run(wait)
+
+    def hand_double(self, x, y):
+        self.hand_click(x, y, 0.15)
+        self.hand_click(x, y, 0.8)
+
+    def hand_walk(self, way=WAY):
+        for x, z in way:
+            for _ in range(20):
+                if math.hypot(self.game.pos[0] - x, self.game.pos[2] - z) < 3:
+                    break
+                length = math.hypot(x - self.game.pos[0], z - self.game.pos[2])
+                part = min(1.0, 70 / length)
+                gx, gz = (a + (b - a) * part for a, b in ((self.game.pos[0], x), (self.game.pos[2], z)))
+                spot = self.game.read_camera().project((gx, floor(gx, gz, self.game.floors), gz))
+                if not spot or not (0.05 < spot[0] < 0.95 and 0.05 < spot[1] < 0.95):
+                    spot = (0.5, 0.95) if not spot or spot[1] > 0.5 else (min(0.95, max(0.05, spot[0])), 0.4)
+                self.hand_click(*spot, 0.7)
+
+    def hand_npc(self):
+        self.run(0.5)
+        self.hand_click(*self.game.read_camera().project((NPC[0], HIGH + 11, NPC[1])), 1.2)
+        assert self.game.window == "npc", "the player did not hit the NPC"
+
+    def hand_card_first(self, way=WAY, card=True):
+        """Card right after the supply panel, then the walk."""
+        self.game.push_to_city()
+        self.run(1)
+        self.press("trip")
+        self.hand_click(*TICK, 1.0)
+        if card:
+            self.hand_key("I", 1.0)
+            self.hand_double(*SLOT)
+            self.hand_key("Esc", 1.0)
+        else:
+            self.game.card_ends = self.game.t + 900
+        self.hand_walk(way)
+        self.hand_npc()
+        self.hand_double(*ENTRY)
+        return self.worker.toured.get_nowait()
+
+    def hand_trip(self, way=WAY):
+        """The trip as the player did it live, with the first look at the NPC without a card."""
+        self.game.push_to_city()
+        self.run(1)
+        assert self.press("trip").mode == "learning", self.worker.status
+        self.hand_click(*TICK, 1.0)
+        self.hand_walk(way)
+        self.hand_npc()
+        self.hand_key("Esc", 1.0)
+        self.hand_key("I", 1.0)
+        self.hand_double(*SLOT)
+        self.hand_key("Esc", 1.0)
+        self.hand_npc()
+        self.hand_double(*ENTRY)
+        return self.worker.toured.get_nowait()
+
+
+_recorded = {}
+
+
+def recorded(**city):
+    """A rig with one trip recorded and access cards on."""
+    if "trip" not in _recorded:
+        _recorded["trip"] = CityRig().hand_trip()
+    rig = CityRig(**city)
+    rig.worker.know([_recorded["trip"]])
+    return rig
+
+
+class CityTest(unittest.TestCase):
+    def goes_back(self, rig, seconds=120):
+        s = rig.run(seconds, until=lambda s: s.mode == "flying")
+        self.assertEqual((s.mode, rig.game.map), ("flying", TRAINING), (s.text, list(rig.worker.log)[-6:], rig.game.log[-6:]))
+        return s
+
+    def push(self, rig):
+        rig.game.push_to_city()
+        return rig
+
+    def test_recording_the_trip(self):
+        rig = CityRig()
+        trip = rig.hand_trip()
+        self.assertEqual((trip.city, trip.window), (CITY, WINDOW))
+        self.assertEqual([a[1] for a in trip.arrival], ["left"])
+        self.assertEqual([a[1] for a in trip.npc],
+                         ["I", "left", "left", "Esc", "left", "left", "left"])        # the first look at the NPC is left out
+        self.assertEqual([bool(a[4]) for a in trip.npc], [False, False, False, False, True, False, False])
+        self.assertLess(flat(trip.way[-1], END), 8)
+        self.assertEqual((rig.worker.status.mode, rig.worker.status.good, rig.watching), ("idle", True, False))
+        self.assertEqual([a[1] for a in without_card(trip.npc)], ["left", "left", "left"])
+
+    def test_card_before_the_walk(self):
+        first = CityRig().hand_card_first()
+        self.assertEqual([(a[1], a[4]) for a in first.arrival],
+                         [("left", None), ("I", None), ("left", None), ("left", None), ("Esc", None)])
+        old = Trip(first.city, first.window, first.way,             # as version 0.6 saved it
+                   [(*a[:4], (1, 2, 3, 4, 5, 6)) if i == 2 else a for i, a in enumerate(first.arrival)], first.npc)
+        for trip in (first, old):
+            for arrival in ((851, 5249, -173), (1250, 5420, 0), (800, 5200, 90)):
+                rig = CityRig(arrivals=[arrival])
+                rig.worker.know([trip])
+                rig.worker._set(going_back=True)
+                self.goes_back(self.push(rig))
+                self.assertEqual(rig.game.cards, 4)
+
+    def test_the_card_always_comes_before_the_walk(self):
+        rig = recorded()                                        # recorded with the card used at the NPC
+        rig.worker._set(going_back=True)
+        self.goes_back(self.push(rig))
+        windows = [w for _, w, *_ in rig.game.log]
+        self.assertEqual(windows[:3], ["bag", "bag", None])     # and the supply panel is not clicked, but Enter is pressed
+        self.assertEqual((windows[-3:], windows.count("bag")), ([None, "npc", "npc"], 2))
+
+    def test_the_bag_does_not_open_at_first(self):
+        for deaf in (1, 9):                                     # 9: not before the walk at all, then it works at the NPC
+            with self.subTest(deaf):
+                rig = recorded()
+                rig.worker._set(going_back=True)
+                real, keys = rig.game.tap, []
+
+                def tap(key):
+                    if key == CODES["I"] and rig.game.pos[2] < 5500:
+                        keys.append(key)
+                        if len(keys) <= deaf:
+                            return
+                    real(key)
+                rig.game.tap = tap
+                self.goes_back(self.push(rig), 200)
+                self.assertEqual(rig.game.cards, 4)
+
+    def test_supply_panel_comes_late(self):
+        rig = recorded()
+        rig.worker._set(going_back=True)
+        real, lost = rig.game.tap, []
+
+        def tap(key):
+            if key == CODES["Enter"] and not lost:              # still loading: it is lost
+                return lost.append(key)
+            real(key)
+        rig.game.tap = tap
+        self.goes_back(self.push(rig), 300)
+        self.assertEqual((rig.game.cards, len(lost)), (4, 1))
+
+    def test_no_supply_panel_so_enter_opens_the_chat(self):
+        rig = recorded()
+        rig.worker._set(going_back=True)
+        self.push(rig)
+        rig.game.window = None
+        self.goes_back(rig)
+        self.assertEqual(rig.game.cards, 4)
+
+    def test_enter_pressed_by_hand_in_the_recording(self):
+        rig = CityRig()
+        rig.hand_click = lambda x, y, wait=0.6: (rig.hand_key("Enter", wait) if (x, y) == TICK
+                                                 else CityRig.hand_click(rig, x, y, wait))
+        trip = rig.hand_card_first()
+        self.assertEqual([a[1] for a in trip.arrival], ["Enter", "I", "left", "left", "Esc"])
+        rig = CityRig()
+        rig.worker.know([trip])
+        rig.worker._set(going_back=True)
+        self.goes_back(self.push(rig))
+        self.assertEqual(rig.game.cards, 4)
+
+    def test_a_walk_without_a_card_is_only_a_way(self):
+        rig = CityRig(arrivals=[(1250, 5420, 0)])
+        way = rig.hand_card_first([(1240, 5480), (1212, 5570), (1214.3, 5627)], card=False)
+        self.assertEqual((way.arrival[1:], rig.worker.status.good), ([], True))
+        rig = recorded(arrivals=[(1250, 5420, 0)])
+        rig.worker.know([recorded().worker._orders.queue[-1][1][0], way])
+        rig.worker._set(going_back=True)
+        self.goes_back(self.push(rig))
+        self.assertEqual(rig.game.cards, 4)
+
+    def test_time_runs_out_and_it_goes_back_and_flies(self):
+        rig = recorded()
+        rig.worker._set(going_back=True)
+        self.push(rig)
+        s = rig.run(8)
+        self.assertEqual((s.mode, rig.game.log), ("city", []))              # still time to cancel
+        self.goes_back(rig)
+        s = rig.run(60, until=lambda s: s.good)
+        self.assertIn("small circle", s.text)
+        self.assertEqual((rig.game.cards, s.cards), (4, 4))
+
+    def test_a_whole_evening(self):
+        rig = recorded(arrivals=[(851, 5249, -173), (800, 5200, 40), (1240, 5450, 170)])
+        rig.game.fill([113, 137, 154])          # wherever they are
+        rig.game.card_ends = 100
+        rig.worker._set(going_back=True)
+        for left in (2, 1, 0):
+            rig.run(120, until=lambda s: s.mode == "city")
+            self.goes_back(rig)
+            self.assertEqual((rig.game.cards, rig.run(3).cards), (left, left))
+            rig.run(60, until=lambda s: s.good)
+            rig.game.card_ends = rig.game.t + 20
+        rig.run(60)
+        self.assertEqual((rig.worker.status.mode, rig.game.map, rig.game.other_used), ("idle", CITY, 0))
+
+    def test_arrives_anywhere_and_any_way_round(self):
+        for x, z in ((790, 5195), (950, 5255), (925, 5330), (900, 5420), (1250, 5420), (1100, 5555), (1200, 5600),
+                     (1214, 5626)):
+            for heading in (0, 90, 180, 270):
+                with self.subTest((x, z, heading)):
+                    rig = recorded(arrivals=[(x, z, heading)])
+                    rig.worker._set(going_back=True)
+                    self.goes_back(self.push(rig))
+
+    def test_two_trips_joined(self):
+        rig = CityRig(arrivals=[(1250, 5420, 0)])
+        other = rig.hand_trip([(1240, 5480), (1212, 5570), (1214.3, 5627)])
+        first = recorded().worker._orders.queue[-1][1][0]
+        for trips in ([first, other], [other, first]):
+            streets = Streets(trips)
+            for start in ((909, LOW, 5236), (1250, HIGH, 5430)):
+                way = streets.way_from(start)
+                self.assertLess(flat(way[0], start), 12)
+                self.assertLess(flat(way[-1], END), 8)
+                self.assertTrue(all(flat(a, b) <= 10.01 for a, b in zip(way, way[1:])))
+
+    def test_streets_do_not_join_different_levels(self):
+        low = Trip(CITY, WINDOW, [(0, 0, 0), (100, 0, 0)], [], [(0, "Esc", 0, 0, None)])
+        high = Trip(CITY, WINDOW, [(50, 60, -50), (50, 60, 50)], [], [(0, "Esc", 0, 0, None)])
+        streets = Streets([low, high])
+        self.assertEqual(streets.way_from((48, 0, 0))[0][1], 60)            # the low street does not lead there
+        self.assertEqual(len(streets.left), 21)
+
+    def test_player_in_the_way_of_a_click(self):
+        rig = recorded()
+        rig.worker._set(going_back=True)
+        real, r = rig.game._click_world, random.Random(2)
+
+        def shaky(x, y):                        # every third click in the world hits something else
+            if r.random() > 0.33:
+                real(x, y)
+        rig.game._click_world = shaky
+        self.goes_back(self.push(rig), 200)
+
+    def test_walking_click_opens_the_npc_window(self):
+        rig = recorded(arrivals=[(1201, 5637, 198)])
+        rig.worker._set(going_back=True)
+        self.goes_back(self.push(rig))
+
+    def test_bumped_or_camera_turned_on_the_way(self):
+        rig = recorded()
+        rig.worker._set(going_back=True)
+        self.push(rig)
+        for turn in (1.0, -2.0, 3.0):
+            rig.run(12 if turn == 1.0 else 1.5)
+            rig.game.yaw += turn
+        self.goes_back(rig)
+
+    def test_missed_menu_tries_again(self):
+        rig = recorded()
+        rig.worker._set(going_back=True)
+        real, failed = rig.game.click, []
+
+        def click(x, y):
+            if rig.game.window == "npc" and not failed:
+                if rig.game.card_ends > rig.game.t:
+                    failed.append(1)
+                    rig.game.window = None      # the window closed by itself
+            real(x, y)
+        rig.game.click = click
+        self.goes_back(self.push(rig), 200)
+        self.assertEqual((rig.game.cards, len(failed)), (4, 1))
+
+    def test_no_cards_left_stops_and_beeps(self):
+        rig = recorded(cards=0)
+        rig.worker._set(going_back=True)
+        self.push(rig)
+        s = rig.run(5)
+        self.assertEqual((s.mode, s.good, s.going_back, rig.game.map), ("idle", False, False, CITY))
+        self.assertIn("no access card", s.text)
+        clicks = len(rig.game.log)
+        self.assertEqual((rig.game.beeps, clicks), (1, 0))
+        rig.run(60)
+        self.assertEqual(len(rig.game.log), clicks)             # and leaves it alone after that
+
+    def test_last_card_is_not_clicked_twice(self):
+        rig = recorded(cards=1)
+        rig.worker._set(going_back=True)
+        real, failed = rig.game.click, []
+
+        def click(x, y):
+            if rig.game.window == "npc" and rig.game.card_ends > rig.game.t and not failed:
+                failed.append(1)
+                rig.game.window = None
+            real(x, y)
+        rig.game.click = click
+        self.goes_back(self.push(rig), 200)
+        self.assertEqual((rig.game.cards, rig.game.other_used, rig.run(3).cards), (0, 0, 0))
+
+    def test_behind_a_wall_it_gives_up_and_says_where(self):
+        rig = recorded(arrivals=[(700, 5100, 0)])
+        rig.game.floors = FLOORS + [(690, 710, 5090, 5110)]
+        rig.worker._set(going_back=True)
+        self.push(rig)
+        s = rig.run(400, until=lambda s: s.mode == "idle")
+        self.assertEqual((s.mode, s.good), ("idle", False))
+        self.assertIn("Record a trip from there", s.text)
+
+    def test_f10_in_every_step(self):
+        for seconds in (3, 10.8, 14, 20, 23, 25):
+            with self.subTest(seconds):
+                rig = recorded()
+                rig.worker._set(going_back=True)
+                self.push(rig)
+                self.assertEqual(rig.run(seconds).mode, "city")
+                s = rig.press("stop")
+                self.assertEqual((s.mode, s.going_back), ("idle", False))
+                clicks = len(rig.game.log)
+                rig.run(30)
+                self.assertEqual(len(rig.game.log), clicks)
+
+    def test_reasons_not_to_start(self):
+        rig = CityRig()
+        rig.worker._set(going_back=True)
+        self.push(rig)
+        s = rig.run(30)
+        self.assertEqual((s.mode, s.good, rig.game.log), ("idle", False, []))
+        self.assertIn("No trip is recorded", s.text)
+
+        rig = recorded()
+        rig.game.window_size = (1920, 1080)
+        rig.worker._set(going_back=True)
+        s = self.push(rig).run(30)
+        self.assertEqual((s.mode, s.good, rig.game.log), ("idle", False, []))
+        self.assertIn("another size", s.text)
+
+        rig = recorded()                                        # not switched on
+        s = self.push(rig).run(30)
+        self.assertEqual((s.mode, rig.game.log), ("idle", []))
+
+    def test_game_not_in_front_waits(self):
+        rig = recorded()
+        rig.worker._set(going_back=True)
+        self.push(rig)
+        rig.run(15)
+        rig.game.front, clicks = False, len(rig.game.log)
+        rig.run(100)
+        self.assertEqual((rig.worker.status.mode, len(rig.game.log)), ("city", clicks))
+        rig.game.front = True
+        self.goes_back(rig)
+
+    def test_camera_cannot_be_read(self):
+        rig = recorded()
+        rig.worker._set(going_back=True)
+        rig.worker._make_camera = lambda mem: (_ for _ in ()).throw(GameError("The game's camera was not found."))
+        self.push(rig)
+        s = rig.run(60, until=lambda s: s.mode == "idle")
+        self.assertEqual((s.mode, s.good, rig.game.log), ("idle", False, []))
+        self.assertIn("camera", s.text)
+        rig = CityRig()
+        rig.worker._make_camera = lambda mem: (_ for _ in ()).throw(GameError("The game's camera was not found."))
+        with self.assertRaises(queue.Empty):
+            rig.hand_trip()
+        self.assertIn("camera", rig.worker.status.text)
+
+    def test_time_runs_out_on_the_flight_or_while_dead(self):
+        rig = recorded()
+        rig.worker.plan(3, True)
+        rig.worker.start()
+        self.assertEqual(rig.run(2).mode, "flying")
+        self.goes_back(self.push(rig))
+        rig = recorded()
+        rig.worker._set(going_back=True, watching=True)
+        rig.worker._limit = 3
+        rig.game.hp = 0.0
+        self.assertEqual(rig.run(3).mode, "respawning")
+        rig.game.hp = 900.0
+        self.goes_back(self.push(rig))
+
+    def test_every_map_change_with_the_ship_gone_for_a_while(self):
+        rig = recorded()
+        rig.worker.plan(3, True)
+        rig.worker.start()
+        self.assertEqual(rig.run(2).mode, "flying")
+        rig.gone = True
+        rig.game.push_to_city()
+        rig.run(4)
+        rig.gone = False
+        rig.run(60, until=lambda s: rig.game.map == TRAINING)
+        rig.gone = True                                         # loading the training map
+        rig.run(4)
+        rig.gone = False
+        self.goes_back(rig)
+        rig.run(1)
+        rig.gone = True                                         # and once more on the flight
+        rig.run(0.1)
+        rig.gone = False
+        s = rig.run(90, until=lambda s: s.good)
+        self.assertIn("small circle", s.text)
+        self.assertEqual((s.cards, rig.game.cards, s.watching), (4, 4, True))
+
+    def test_start_in_the_city(self):
+        rig = recorded()
+        self.push(rig)
+        rig.run(2)
+        s = rig.press("start")                                  # no cards planned
+        self.assertEqual((s.mode, s.watching, s.good), ("idle", False, False))
+        self.assertIn("access cards are off", s.text)
+        rig.worker.plan(3, True)
+        self.assertEqual(rig.press("start").mode, "city")
+        self.goes_back(rig)
+        self.assertEqual(rig.run(3).cards, 4)
+
+    def test_pushed_to_the_city_without_cards_ends_training(self):
+        rig = recorded(cards=0)
+        rig.worker.plan(3, True)
+        rig.press("start")
+        beeps = rig.game.beeps
+        s = self.push(rig).run(20)
+        self.assertEqual((s.mode, s.watching, s.good, rig.game.log), ("idle", False, False, []))
+        self.assertIn("no access card", s.text)
+        self.assertGreater(rig.game.beeps, beeps)
+
+    def test_a_walking_click_opens_the_shop_too_early(self):
+        """Seen live on 2026-12-30: the shop was open, the app thought it was still walking and closed it, again and again."""
+        for away in (8, 12, 18):
+            with self.subTest(away):
+                rig = recorded()
+                rig.worker._set(going_back=True)
+                game, real = rig.game, rig.game._frame
+
+                def frame():
+                    real()
+                    if game.inside() and game.goal and flat(game.pos, END) < away:
+                        game.goal, game.window = None, "npc"
+                game._frame = frame
+                self.goes_back(self.push(rig), 60)
+                self.assertEqual((game.menus, len([k for k in game.pressed if k == CODES["Esc"]])), (0, 1))     # the bag
+
+    def test_the_shop_answers_late_or_misses_the_double_click(self):
+        """It tries again from where it stands, and does not walk away and back."""
+        for late, unheard, most in ((0.8, 0, 6), (1.8, 0, 6), (0, 1, 15), (0, 2, 25), (3.0, 0, 25)):
+            with self.subTest((late, unheard)):
+                rig = recorded()
+                rig.worker._set(going_back=True)
+                self.push(rig)
+                rig.game.answer, rig.game.unheard = late, unheard
+                rig.run(60, until=lambda s: s.text.startswith("At the NPC"))
+                began, walked = rig.game.t, len(rig.worker._job.trace)
+                rig.run(200, until=lambda s: rig.game.map == TRAINING)
+                self.assertEqual(rig.game.map, TRAINING)
+                self.assertLess(rig.game.t - began, most)
+                self.assertEqual(rig.game.menus, 0)
+                if late < 2:
+                    self.assertEqual(len(rig.worker._job.trace), walked)
+
+    def test_the_settings_are_open_or_nothing_works_for_a_while(self):
+        for name in ("settings", "dead"):
+            with self.subTest(name):
+                rig = recorded()
+                rig.worker._set(going_back=True)
+                self.push(rig)
+                rig.run(60, until=lambda s: s.text.startswith("Walking"))
+                rig.run(1)
+                real, until = rig.game._click_world, rig.game.t + 25
+                if name == "settings":                          # the player pressed F9
+                    rig.game.window, rig.game.goal = "menu", None
+                else:                                           # and here Esc opens them
+                    rig.game.goal = None
+                    rig.game._click_world = lambda x, y: real(x, y) if rig.game.t > until else None
+                self.goes_back(rig, 200)
+                self.assertLessEqual(rig.game.menus, name == "dead")
+
+    def test_the_camera_is_close_on_arrival(self):
+        """The game sets it back each time. Whatever wheel and mouse do, it gets there; if they work, without trouble."""
+        for name, city in (("normal", {}), ("wheel the other way", {"wheel_way": -1}), ("fast", {"drag_gain": -1.5}),
+                           ("slow", {"drag_gain": 0.08}), ("neither works", {"wheel_way": 0, "drag_gain": 0})):
+            for arrival in ((950, 5255, 0), (1250, 5420, 90), (900, 5420, 180)):
+                with self.subTest((name, arrival)):
+                    rig = recorded(arrivals=[arrival])
+                    rig.worker._set(going_back=True)
+                    rig.game.near = 0.2 if name == "normal" else 0.35
+                    for key, value in city.items():
+                        setattr(rig.game, key, value)
+                    self.goes_back(self.push(rig), 200)
+                    if name != "neither works":
+                        self.assertLess(len(rig.worker.walk), 20)
+                        self.assertFalse([w for _, w in rig.worker.log if "do nothing" in w or "blocked" in w])
+                        self.assertGreater(len(rig.game.drags), 0)
+                    self.assertLessEqual(max(map(abs, rig.game.drags)), 240)
+
+    def test_the_camera_is_turned_to_the_npc(self):
+        rig = recorded()
+        rig.worker._set(going_back=True)
+        self.push(rig)
+        rig.run(60, until=lambda s: s.text.startswith("At the NPC"))
+        rig.game.yaw += 1.2
+        walked = len(rig.worker._job.trace)
+        self.goes_back(rig)
+        self.assertTrue([w for _, w in rig.worker.log if "turning the camera" in w])
+        self.assertEqual(len(rig.worker.walk), walked)          # without walking away and back
+
+    def test_the_character_loses_its_direction(self):
+        """Seen live on 2026-12-30: it is invisible then, but the NPC still works."""
+        rig = recorded()
+        rig.worker._set(going_back=True)
+        self.push(rig)
+        rig.run(60, until=lambda s: s.text.startswith("At the NPC"))
+        rig.game.lost, rig.game.goal = True, None
+        self.goes_back(rig, 200)
+        rig = recorded()                                        # and on the way there
+        rig.worker._set(going_back=True)
+        self.push(rig)
+        rig.run(60, until=lambda s: s.text.startswith("Walking"))
+        rig.run(1)
+        rig.game.lost, rig.game.goal = True, None
+        s = rig.run(200, until=lambda s: s.mode == "idle")
+        self.assertEqual((s.mode, s.good), ("idle", False))
+        self.assertIn("invisible", s.text)
+
+    def test_it_never_turns_straight_back(self):
+        """Each time the map does not open it goes back a little and returns, which is a turn straight back."""
+        for arrival in ((851, 5249, -173), (1250, 5420, 0), (800, 5200, 90)):
+            rig = recorded(arrivals=[arrival])
+            rig.worker._set(going_back=True)
+            rig.game.fragile = 2
+            rig.game._use = lambda cell: None                   # no card works, so the map never opens
+            self.push(rig)
+            s = rig.run(300, until=lambda s: s.mode == "idle")
+            self.assertIn("in 3 tries", s.text)
+            log = [w for _, w in rig.worker.log]
+            self.assertFalse([w for w in log if "lost the character" in w or "differently" in w], log)
+            self.assertGreater(len(rig.worker.walk), 5)
+
+    def test_the_jump_to_the_other_map_is_not_a_walk(self):
+        rig = recorded()
+        rig.worker._set(going_back=True)
+        real, late = rig.game.state, []
+
+        def state():                                            # the place changes before the map number
+            s = real()
+            if s.map == TRAINING and rig.game.visits and len(late) < 6:
+                late.append(s)
+                return s._replace(map=CITY, phase=5)
+            return s
+        rig.game.state = state
+        self.goes_back(self.push(rig))
+        self.assertFalse([w for _, w in rig.worker.log if "miss" in w])
+
+    def test_recordings_that_are_no_use(self):
+        rig = CityRig()
+        self.assertIn("in the city", rig.press("trip").text)    # on the training map
+        rig.game.push_to_city()
+        rig.run(1)
+        rig.press("trip")
+        rig.hand_click(*TICK)
+        self.assertIn("not saved", rig.press("trip").text)
+        rig.press("trip")
+        rig.game.map = TRAINING                                 # left without the NPC
+        s = rig.run(1)
+        self.assertEqual((s.mode, s.good, rig.worker.toured.empty()), ("idle", False, True))
+
+    def test_the_real_trip(self):
+        """The trip recorded live on 2026-12-29, without a camera, which was not read then."""
+        recorder = TripRecorder(WINDOW)
+        real = [line.split() for line in REAL.strip().splitlines()]
+        places = [(float(t), *map(float, rest)) for t, kind, *rest in real if kind == "at"]
+        for t, kind, *rest in real:
+            if kind in ("left", "right"):
+                recorder.press(float(t), kind, *map(float, rest))
+            elif kind in ("I", "Esc"):
+                recorder.press(float(t), kind, 0.5, 0.5)
+        from acetrainer.state import State
+        t, trip = 6.0, None
+        while trip is None:
+            x, y, z = [p for p in places if p[0] <= t + 1e-6 or p is places[0]][-1][1:4]
+            trip = recorder.add(State((x, y, z), (0, 0, 1), (0, 1, 0), 1, 1, CITY if t < 32.9 else TRAINING, 0), t)
+            t += 0.05
+        self.assertEqual([a[1] for a in trip.arrival], ["left"])
+        self.assertEqual([a[1] for a in trip.npc],
+                         ["left", "Esc", "I", "left", "left", "Esc", "left", "left", "left"])
+        self.assertAlmostEqual(trip.npc[4][0], 0.14, delta=0.011)            # the double click stays one
+        self.assertLess(flat(trip.way[-1], (1214, 374, 5624)), 3)
+
+
+REAL = """
+6.01 at 851.0 307.0 5269.0
+9.45 left 0.4792 0.5802
+11.96 right 0.5317 0.4444
+14.98 left 0.7063 0.3251
+15.04 at 856.4 303.4 5265.7
+15.15 at 867.7 303.4 5258.6
+15.25 at 878.4 303.4 5252.0
+15.36 at 889.7 303.4 5244.9
+15.47 at 900.5 303.4 5238.3
+15.58 at 908.6 303.4 5233.2
+15.9 left 0.1994 0.6351
+15.91 at 909.1 303.4 5235.6
+16.02 at 911.7 303.4 5248.5
+16.13 at 914.2 303.4 5261.1
+16.23 at 916.8 308.8 5274.2
+16.34 at 918.3 312.2 5281.4
+22.59 left 0.3552 0.4499
+22.67 at 1212.3 373.7 5597.0
+22.78 at 1213.3 373.7 5610.2
+22.89 at 1214.3 373.7 5623.9
+23.5 left 0.4157 0.4705
+26.45 Esc
+27.95 I
+29.09 left 0.38 0.786
+29.23 left 0.38 0.786
+29.97 Esc
+31.84 left 0.4028 0.4733
+32.68 left 0.4534 0.476
+32.84 left 0.4534 0.476
+"""
+
+if __name__ == "__main__":
+    unittest.main()

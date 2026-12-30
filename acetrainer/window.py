@@ -1,0 +1,618 @@
+"""The window. It shows what the worker says and passes on what the player asks."""
+from __future__ import annotations
+
+import json
+import os
+import signal
+import sys
+from pathlib import Path
+
+from PySide6.QtCore import QSize, Qt, QTimer
+from PySide6.QtGui import QIntValidator
+from PySide6.QtWidgets import (
+    QApplication, QCheckBox, QComboBox, QFormLayout, QFrame, QHBoxLayout, QInputDialog, QLabel, QLineEdit, QMessageBox,
+    QPushButton, QSpinBox, QTabWidget, QVBoxLayout, QWidget,
+)
+
+from acetrainer.camera_tab import SLIDER_STYLE, CameraTab
+from acetrainer.overlay import PLACES, Labels, Overlay
+from acetrainer.route import Store
+from acetrainer.streets import CITIES, TripStore
+
+VERSION = "0.9.5"
+ACCENT = "#4f46e5"
+GOOD, WAIT, BAD, QUIET = "#16a34a", "#d97706", "#e11d48", "#808080"      # readable on light and dark
+LINGER = 100            # refreshes (10 s) a result stays above the game when nothing is going on
+
+STYLE = f"""
+QFrame#card {{ background: palette(base); border: 1px solid rgba(128, 128, 128, 70); border-radius: 10px; }}
+QLabel#head {{ font-size: 18px; font-weight: 600; }}
+QLabel#quiet {{ color: {QUIET}; }}
+QPushButton {{ padding: 6px 14px; }}
+QPushButton#main {{ font-size: 15px; font-weight: 600; padding: 10px; border-radius: 8px;
+                    border: 1px solid rgba(128, 128, 128, 120); }}
+QPushButton#main:hover {{ background: rgba(128, 128, 128, 40); }}
+QPushButton#main[start="true"] {{ background: {ACCENT}; border-color: {ACCENT}; color: white; }}
+QPushButton#main[start="true"]:hover {{ background: #6366f1; }}
+QPushButton#main[start="true"]:disabled {{ background: rgba(128, 128, 128, 60); border-color: transparent;
+                                           color: {QUIET}; }}
+QPushButton#step {{ border: none; border-radius: 6px; padding: 0; text-align: left; }}
+QPushButton#step:hover, QPushButton#step:focus {{ background: rgba(128, 128, 128, 30); }}
+""" + SLIDER_STYLE.format(accent=ACCENT)
+
+
+def data_folder():
+    return Path(os.environ.get("APPDATA") or Path.home() / ".config") / "AceTrainer"
+
+
+def report_text(status, report, log=(), walk=()):
+    """Text for Copy report: what is needed to see why a flight went wrong. No name, ID or paths."""
+    lines = [f"AceTrainer {VERSION}", f"Game: {status.game}", f"Now: {status.mode}, training {'on' if status.watching else 'off'}. {status.text}"]
+    if status.state:
+        s = status.state
+        lines.append(f"Ship: position {[round(v) for v in s.pos]}, map {s.map}, HP {s.hp:.0f}/{s.hp_max}, state {s.phase}")
+    if status.view:
+        lines.append(f"Camera view: {status.view}")
+    lines += [f"{at - log[0][0]:7.1f} s  {what}" for at, what in log]
+    if report:
+        route, trace = report["route"], report["trace"]
+        lines += [f"Last flight: {report['ended']}",
+                  f"Route: {len(route.points)} points, {route.length:.0f} m, map {route.map}, "
+                  f"from {[round(v) for v in route.points[0]]} to {[round(v) for v in route.points[-1]]}",
+                  "time x y z | direction | cursor x y | brake | along | off"]
+        every = max(1, len(trace) // 100)
+        rows = trace[:-20:every] + trace[-20:]          # the whole flight thinned out, and the end in full
+        lines += [" ".join(map(str, row)) for row in rows]
+    if walk:
+        start = log[0][0] if log else 0.0
+        lines += ["Last walk in the city:", "time x y z | direction x z | towards x z | left | misses | clicked at"]
+        lines += [" ".join(map(str, (round(at - start, 1), *row))) for at, *row in walk[-150:]]
+    return "\n".join(lines)
+
+
+def headline(s):
+    """A few words for what is going on, and their colour."""
+    if not s.connected:
+        return "Not connected", WAIT
+    if s.good is False:
+        return "Needs you", BAD
+    if s.mode == "flying":
+        return ("At your spot", GOOD) if s.good else ("Flying to your spot", GOOD)
+    return {"recording": ("Recording the route", ACCENT), "learning": ("Recording the city trip", ACCENT),
+            "respawning": ("Respawning", WAIT), "city": ("Going back in from the city", GOOD),
+            "waiting": ("Click into the game", WAIT)}.get(
+                s.mode, ("Training is on", GOOD) if s.watching or s.going_back else ("Ready", QUIET))
+
+
+def missile_text(missiles):
+    """'3 missiles   behind left   240 m   1.1 s': how many, and the most urgent one."""
+    if not missiles:
+        return ""
+    first = missiles[0]
+    parts = [f"{len(missiles)} missile{'s' if len(missiles) > 1 else ''}", first.where, f"{first.away:.0f} m"]
+    return "   ".join(parts + ([f"{first.seconds:.1f} s"] if first.seconds is not None else []))
+
+
+def label(text="", wrap=True, name="quiet"):
+    out = QLabel(text)
+    out.setObjectName(name)
+    out.setWordWrap(wrap)
+    return out
+
+
+def row(*widgets, stretch=True):
+    out = QHBoxLayout()
+    out.setSpacing(8)
+    for widget in widgets:
+        out.addWidget(widget)
+    if stretch:
+        out.addStretch(1)
+    return out
+
+
+class Page(QWidget):
+    """A tab that asks for as much room as it was given, so the tab that is not shown does not count."""
+    room = 0
+
+    def minimumSizeHint(self):
+        return QSize(0, self.room)
+
+    sizeHint = minimumSizeHint
+
+
+class Step(QWidget):
+    """One step of the setup: a line with its state, and what to do when it is open."""
+
+    def __init__(self, number, title, *content):
+        super().__init__()
+        self.number, self.done = number, None
+        self.line = QPushButton()
+        self.line.setObjectName("step")
+        self.line.setAccessibleName(title)
+        self.line.setMinimumHeight(36)
+        self.mark, self.about, self.arrow = QLabel(), label(wrap=False), label(wrap=False)
+        self.mark.setFixedWidth(18)
+        self.mark.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        name = QLabel(title)
+        name.setStyleSheet("font-weight: 600")
+        inside = QHBoxLayout(self.line)
+        inside.setContentsMargins(8, 0, 10, 0)
+        inside.setSpacing(8)
+        self.arrow.setStyleSheet("font-size: 16px")
+        for widget in (self.mark, name):
+            inside.addWidget(widget)
+        inside.addStretch(1)
+        inside.addWidget(self.about)
+        inside.addWidget(self.arrow)
+        for widget in (self.mark, name, self.about, self.arrow):
+            widget.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
+        self.body = QWidget()
+        box = QVBoxLayout(self.body)
+        box.setContentsMargins(34, 2, 10, 12)
+        box.setSpacing(10)
+        for part in content:
+            box.addWidget(part) if isinstance(part, QWidget) else box.addLayout(part)
+        box = QVBoxLayout(self)
+        box.setContentsMargins(0, 0, 0, 0)
+        box.setSpacing(0)
+        box.addWidget(self.line)
+        box.addWidget(self.body)
+        self.open(False)
+
+    def open(self, on):
+        self.body.setVisible(on)
+        self.arrow.setText("▴" if on else "▾")
+
+    def show_state(self, done, about, colour=QUIET):
+        self.about.setText(about)
+        self.about.setStyleSheet(f"color: {colour}")
+        if done != self.done:
+            self.done = done
+            self.mark.setText("✓" if done else str(self.number))
+            self.mark.setStyleSheet(f"color: {GOOD if done else QUIET}; font-weight: 600")
+
+
+class Window(QWidget):
+    def __init__(self, worker, folder, put_over=None):
+        super().__init__()
+        self.worker, self.store, self.settings_file = worker, Store(folder), Path(folder) / "settings.json"
+        self.trips = TripStore(folder)
+        self.message, self.known = "", {city: 0 for city in CITIES}
+        self.next_step = self.shown = None
+        self.quiet_for = LINGER
+        self.over, self.labels = Overlay(put_over), Labels(put_over)
+        self.setWindowTitle(f"AceTrainer {VERSION}")
+        self.setStyleSheet(STYLE)
+        self.setMinimumWidth(480)
+        self.resize(480, 480)
+        self.tabs = QTabWidget()
+        self.tabs.addTab(self._train_tab(), "Train")
+        self.tabs.addTab(self._camera_tab(), "Camera")
+        self.tabs.addTab(self._setup_tab(), "Setup")
+        self.copy = QPushButton("Copy report")
+        self.copy.setToolTip("Copies what happened, to send when something went wrong. No name or ID.")
+        box = QVBoxLayout(self)
+        box.setContentsMargins(16, 16, 16, 12)
+        box.setSpacing(12)
+        box.addWidget(self._status_card())
+        box.addWidget(self.tabs, 1)
+        box.addWidget(self.copy, 0, Qt.AlignmentFlag.AlignRight)
+
+        settings = self._load_settings()
+        self.limit.setValue(settings["returns"] if isinstance(settings.get("returns"), int) else 3)
+        self.use.setChecked(settings.get("use cards") is not False)
+        self.place.setCurrentText(settings["overlay"] if settings.get("overlay") in PLACES else "Top centre")
+        self.camera.set_values(settings.get("camera"))
+        self._show_routes(settings.get("route"))
+        self._show_trips()
+        self.ident.setText(str(settings.get("id") or ""))
+        self.ident.editingFinished.connect(self._ident_entered)
+        self.routes.currentIndexChanged.connect(self._route_chosen)
+        self.saved.currentIndexChanged.connect(self.routes.setCurrentIndex)
+        self.limit.valueChanged.connect(self._plan)
+        self.use.toggled.connect(self._plan)
+        self.place.currentIndexChanged.connect(self._save_settings)
+        self.camera.changed.connect(self._look)
+        self.camera.normal.clicked.connect(self._normal_view)
+        self.main.clicked.connect(lambda: self.action())
+        self.record.clicked.connect(worker.record)
+        self.rename.clicked.connect(self._rename)
+        self.delete.clicked.connect(self._delete)
+        self.copy.clicked.connect(self._copy)
+        for number, step in enumerate(self.steps):
+            step.line.clicked.connect(lambda _=False, n=number: self._open_step(n))
+        self._plan()
+        self._look()
+        self._ident_entered()
+        self.timer = QTimer(self)
+        self.timer.timeout.connect(self.refresh)
+        self.timer.start(100)
+        self.quick = QTimer(self)
+        self.quick.timeout.connect(self.follow)
+        self.quick.start(30)
+        self.refresh()
+        self.tabs.setCurrentIndex(0 if self._ready() else 2)
+        self.tabs.currentChanged.connect(self._fit)
+
+    # the parts of the window
+    def _status_card(self):
+        self.dot, self.head = label("●", False), label(name="head")
+        self.text, self.facts = label(name="text"), label(wrap=False)
+        self.text.setMinimumHeight(self.text.fontMetrics().height() * 2 + 4)        # so the window does not jump
+        self.text.setAlignment(Qt.AlignmentFlag.AlignTop)
+        self.main = QPushButton()
+        self.main.setObjectName("main")
+        self.action = self.worker.start
+        card = QFrame()
+        card.setObjectName("card")
+        box = QVBoxLayout(card)
+        box.setContentsMargins(16, 14, 16, 16)
+        box.setSpacing(8)
+        line = row(self.dot, self.head, stretch=False)
+        line.setStretch(1, 1)
+        box.addLayout(line)
+        box.addWidget(self.text)
+        box.addWidget(self.facts)
+        box.addSpacing(4)
+        box.addWidget(self.main)
+        return card
+
+    def _train_tab(self):
+        self.routes, self.length = QComboBox(), label()
+        self.use, self.limit, self.place = QCheckBox("Use the next one when the time runs out"), QSpinBox(), QComboBox()
+        self.use_note = label()
+        self.limit.setRange(1, 99)
+        self.limit.setSuffix(" deaths in a row")
+        self.limit.setToolTip("After 5 minutes of hunting the count starts again.")
+        self.place.addItems(PLACES)
+        for field in (self.limit, self.place):
+            field.setMinimumWidth(150)
+        page = Page()
+        form = QFormLayout(page)
+        form.setContentsMargins(16, 16, 16, 16)
+        form.setHorizontalSpacing(16)
+        form.setVerticalSpacing(10)
+        form.setFieldGrowthPolicy(QFormLayout.FieldGrowthPolicy.AllNonFixedFieldsGrow)
+        form.addRow("Route", self.routes)
+        form.addRow("", self.length)
+        form.addRow("Access cards", self.use)
+        form.addRow("", self.use_note)
+        form.addRow("Stop after", row(self.limit))
+        form.addRow("Status on the game", row(self.place))
+        return page
+
+    def _setup_tab(self):
+        self.ident = QLineEdit()
+        self.ident.setValidator(QIntValidator(1, 2_147_483_647))
+        self.ident.setPlaceholderText("Mã nhân vật")
+        self.ident.setMaximumWidth(160)
+        self.game = label()
+        self.record, self.rename, self.delete = QPushButton(), QPushButton("Rename"), QPushButton("Delete")
+        self.saved = QComboBox()
+        self.saved.setModel(self.routes.model())
+        for field in (self.routes, self.saved):         # a long name does not make the window wider
+            field.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
+        self.learns, self.forgets, cities = [], [], []
+        for city in CITIES:
+            learn, forget = QPushButton(), QPushButton("Delete trips")
+            learn.clicked.connect(self.worker.learn)
+            forget.clicked.connect(lambda _=False, c=city: self._forget(c))
+            self.learns.append(learn)
+            self.forgets.append(forget)
+            cities.append((f"Trip through city {city}", label(
+                "Only needed for access cards. Do it once by hand:"), label(
+                "1.  Set the size of the game window. Do not change it after this."), label(
+                f"2.  When you arrive in city {city}, press F7 before anything else."), label(
+                "3.  Go back in: Enter for the supply panel, I, double-click the card, Esc, walk to the warp NPC, click it, "
+                "choose the map. It saves by itself on the training map."),
+                row(learn, forget)))
+        self.manage = QWidget()
+        manage = row(self.saved, self.rename, self.delete, stretch=False)
+        manage.setContentsMargins(0, 0, 0, 0)
+        manage.setStretch(0, 1)
+        self.manage.setLayout(manage)
+        self.steps = [
+            Step(1, "Character ID", row(self.ident), self.game),
+            Step(2, "Route to your spot", label("At the place where your gear respawns press F8, fly to your spot, "
+                                                "and press F8 again."), row(self.record), self.manage),
+            *(Step(n, *parts) for n, parts in enumerate(cities, 3))]
+        page = Page()
+        box = QVBoxLayout(page)
+        box.setContentsMargins(8, 8, 8, 8)
+        box.setSpacing(2)
+        for step in self.steps:
+            box.addWidget(step)
+        box.addStretch(1)
+        return page
+
+    def _camera_tab(self):
+        self.camera, self.view = CameraTab(), label()
+        about = label("Changes only how the game draws its picture. Comes on by itself in the game, and pauses in the cities.")
+        about.setToolTip("The rest of the app only reads the game's memory. This writes a few numbers of its camera.")
+        page = Page()
+        box = QVBoxLayout(page)
+        box.setContentsMargins(16, 16, 16, 16)
+        box.setSpacing(12)
+        for widget in (self.camera, self.view, about):
+            box.addWidget(widget)
+        box.addStretch(1)
+        self.view.setMinimumHeight(self.view.fontMetrics().height() * 2 + 4)        # so the window does not jump
+        self.view.setAlignment(Qt.AlignmentFlag.AlignTop)
+        return page
+
+    def _look(self):
+        self.worker.look(self.camera.look())
+        self._save_settings()
+
+    def _normal_view(self):
+        self.camera.untick()
+        self.worker.normal_view()
+
+    def _fit(self, *_):
+        """Make the window as high as the open tab and step need."""
+        for n in range(self.tabs.count()):
+            page, here = self.tabs.widget(n), n == self.tabs.currentIndex()
+            page.layout().invalidate()
+            page.room = page.layout().totalHeightForWidth(self.width() - 40) if here else 0
+            page.updateGeometry()
+        QTimer.singleShot(0, self, self._shrink)        # once the tabs have noticed
+
+    def _shrink(self):
+        self.layout().invalidate()
+        self.layout().activate()
+        self.resize(self.width(), self.minimumSizeHint().height())
+
+    def showEvent(self, event):
+        super().showEvent(event)
+        self._fit()
+
+    def _open_step(self, number):
+        """Open this step and close the others; an open one closes."""
+        for n, step in enumerate(self.steps):
+            step.open(n == number and step.body.isHidden())
+        self._fit()
+
+    def _ready(self):
+        return self.ident.hasAcceptableInput() and self.routes.count() > 0
+
+    # settings and files
+    def _load_settings(self):
+        try:
+            settings = json.loads(self.settings_file.read_text("utf-8"))
+            return settings if isinstance(settings, dict) else {}
+        except (OSError, ValueError):
+            return {}
+
+    def _save_settings(self, *_):
+        route = self.routes.currentData()
+        settings = {"id": int(self.ident.text() or 0), "route": route.path.name if route else None,
+                    "returns": self.limit.value(), "use cards": self.use.isChecked(), "overlay": self.place.currentText(),
+                    "camera": self.camera.values()}
+        try:
+            self.settings_file.parent.mkdir(parents=True, exist_ok=True)
+            self.settings_file.write_text(json.dumps(settings), "utf-8")
+        except OSError as e:
+            self.message = f"Could not save the settings: {e.strerror}."
+
+    def _plan(self, *_):
+        self.worker.plan(self.limit.value(), self.use.isChecked())
+        self._save_settings()
+
+    def _ident_entered(self):
+        if self.ident.hasAcceptableInput():
+            self.worker.set_ident(int(self.ident.text()))
+            self._save_settings()
+
+    def _show_routes(self, select=None):
+        """Fill the list from the files. select is a file name."""
+        routes, bad = self.store.load()
+        if bad:
+            self.message = f"Could not read {len(bad)} route file(s): {', '.join(bad)}."
+        self.routes.blockSignals(True)
+        self.saved.blockSignals(True)
+        self.routes.clear()
+        for route in routes:
+            self.routes.addItem(route.name, route)
+            if route.path.name == select:
+                self.routes.setCurrentIndex(self.routes.count() - 1)
+        self.routes.blockSignals(False)
+        self.saved.blockSignals(False)
+        self._route_chosen()
+
+    def _show_trips(self):
+        trips, bad = self.trips.load()
+        if bad:
+            self.message = f"Could not read {len(bad)} city trip file(s): {', '.join(bad)}."
+        self.known = {city: sum(t.city == city for t in trips) for city in CITIES}
+        self.worker.know(trips)
+
+    def _forget(self, city):
+        if QMessageBox.question(self, "Delete trips", f"Delete all recorded trips through city {city}? "
+                                "This cannot be undone.") == QMessageBox.StandardButton.Yes:
+            try:
+                self.trips.delete(city)
+            except OSError as e:
+                self.message = f"Could not delete the trips: {e.strerror}."
+            self._show_trips()
+
+    def _route_chosen(self, *_):
+        route = self.routes.currentData()
+        self.saved.setCurrentIndex(self.routes.currentIndex())
+        self.worker.choose(route, [self.routes.itemData(i) for i in range(self.routes.count())])
+        self.length.setText(f"{route.length:,.0f} m, map {route.map}"
+                            if route else "No route yet. Record one in Setup.")
+        self._save_settings()
+
+    def _rename(self):
+        route = self.routes.currentData()
+        name, ok = QInputDialog.getText(self, "Rename route", "Name", text=route.name)
+        if ok and name.strip():
+            route.name = name.strip()
+            self._save_route(route)
+
+    def _delete(self):
+        route = self.routes.currentData()
+        if QMessageBox.question(self, "Delete route", f"Delete “{route.name}”? This cannot be undone.") \
+                == QMessageBox.StandardButton.Yes:
+            try:
+                self.store.delete(route)
+            except OSError as e:
+                self.message = f"Could not delete the route: {e.strerror}."
+            self._show_routes()
+
+    def _save_route(self, route):
+        try:
+            self.store.save(route)
+        except OSError as e:
+            self.message = f"Could not save the route: {e.strerror}."
+            return
+        self._show_routes(route.path.name)
+
+    def _copy(self):
+        QApplication.clipboard().setText(report_text(self.worker.status, self.worker.report, list(self.worker.log),
+                                                      self.worker.walk))
+        self.copy.setText("Copied")
+        QTimer.singleShot(1500, lambda: self.copy.setText("Copy report"))
+
+    # ten times a second
+    def refresh(self):
+        self._collect()
+        s = self.worker.status
+        idle, training = s.mode == "idle", s.watching or s.going_back
+        if not idle:
+            self.message = ""
+        head, colour = ("Needs you", BAD) if self.message else headline(s)
+        text = self.message or (s.text if s.connected else s.game)
+        if not self._ready() and idle and not self.message and (not text or not s.connected):
+            if not self.ident.hasAcceptableInput():
+                head, colour, text = "Not set up yet", QUIET, "First enter your character ID."
+            elif s.connected:
+                head, colour, text = "Not set up yet", QUIET, "Next: record a route to your spot."
+        self.head.setText(head)
+        self.dot.setStyleSheet(f"font-size: 14px; color: {colour}")
+        self.text.setText(text or "Start flies to your spot. If the gear dies, it comes back by itself.")
+        facts = []
+        if training:
+            facts.append(f"Deaths {s.returns} of {self.limit.value()}")
+            if s.going_back and s.cards is not None:
+                facts.append(f"Cards {s.cards}" + (" + 1 in use" if s.card_worn else ""))
+        life = [f"HP {s.state.hp:,.0f} / {s.state.hp_max:,}", f"Map {s.state.map}"] if s.connected and s.state else []
+        self.facts.setText("     ".join(life + facts))
+        self._show_main(s, idle, training)
+        self._show_fields(s, idle, training)
+        self._show_steps(s, idle, training)
+        self.view.setText(s.view)
+        self._show_over(s, idle, training, head, colour, text, facts)
+
+    def _collect(self):
+        """Save what the worker has recorded."""
+        while not self.worker.recorded.empty():
+            self._save_route(self.worker.recorded.get())
+        while not self.worker.toured.empty():
+            try:
+                self.trips.save(self.worker.toured.get())
+            except OSError as e:
+                self.message = f"Could not save the trip: {e.strerror}."
+            self._show_trips()
+
+    def _show_main(self, s, idle, training):
+        if s.mode == "recording":
+            text, self.action = "Save route   F8", self.worker.record
+        elif s.mode == "learning":
+            text, self.action = "Give up   F7", self.worker.learn
+        elif training or not idle:
+            text, self.action = "Stop   F10", self.worker.stop
+        else:
+            text, self.action = "Start   Home", self.worker.start
+        start = self.action == self.worker.start
+        self.main.setText(text)
+        self.main.setEnabled(not start or s.connected and self._ready())
+        if self.main.property("start") != start:
+            self.main.setProperty("start", start)
+            self.main.style().unpolish(self.main)
+            self.main.style().polish(self.main)
+
+    def _show_fields(self, s, idle, training):
+        free, trips, some = idle and not training, any(self.known.values()), self.routes.count() > 0
+        for field in (self.routes, self.saved, self.rename, self.delete):
+            field.setEnabled(free and some)
+        self.ident.setEnabled(free)
+        self.limit.setEnabled(free)
+        self.use.setEnabled(free and trips)
+        count = ("Found in the bag by themselves, in any cell." if not s.connected
+                 else "The bag cannot be read, so cards cannot be used." if s.cards is None
+                 else f"{s.cards} in the bag, in any cell." if s.cards else "None in the bag.")
+        count += " One is in use." if s.connected and s.card_worn else ""
+        self.use_note.setText(count if trips else count + " To use them, record a city trip in Setup.")
+
+    def _show_steps(self, s, idle, training):
+        free = s.connected and idle and not training
+        self.game.setText(s.game if s.connected or self.ident.hasAcceptableInput() else "Enter it and press Enter.")
+        first, second, *cities = self.steps
+        first.show_state(s.connected, "Connected" if s.connected else
+                         "Not connected" if self.ident.hasAcceptableInput() else "", GOOD if s.connected else QUIET)
+        count = self.routes.count()
+        second.show_state(count > 0, f"{count} route{'s' if count > 1 else ''}" if count else "")
+        if self.manage.isHidden() != (count == 0):
+            self.manage.setVisible(count > 0)
+            self._fit()
+        self.record.setText("Save route   F8" if s.mode == "recording" else "Record route   F8")
+        self.record.setEnabled(free or s.mode == "recording")
+        for step, learn, forget, n in zip(cities, self.learns, self.forgets, self.known.values()):
+            step.show_state(n > 0, f"{n} trip{'s' if n > 1 else ''}" if n else "Optional")
+            learn.setText("Give up   F7" if s.mode == "learning" else "Record trip   F7")
+            learn.setEnabled(free or s.mode == "learning")
+            forget.setEnabled(idle and not training and n > 0)
+        todo = [not self.ident.hasAcceptableInput(), not count, *(not n for n in self.known.values())]
+        step = todo.index(True) if True in todo else -1
+        if step != self.next_step:              # a step was done: show what comes next
+            self.next_step = step
+            for n, one in enumerate(self.steps):
+                one.open(n == step)
+            self._fit()
+
+    def _show_over(self, s, idle, training, head, colour, text, facts):
+        """Above the game while something is going on, and a while after something was said."""
+        if (head, text) != self.shown:
+            self.shown, self.quiet_for = (head, text), 0
+        self.quiet_for += 1
+        busy = training or not idle or self.quiet_for <= LINGER and bool(text)
+        alarm = missile_text(s.missiles) if self.worker.marks() is None else ""     # else they are at the arrows
+        area = self.worker.area() if (busy or alarm) and self.place.currentIndex() else None
+        key = {"recording": "F8 saves", "learning": "F7 gives up"}.get(s.mode, "F10 stops" if training or not idle
+                                                                       else "Home starts")
+        said = (head, colour, text, "     ".join(facts + [key])) if busy else ("", colour, "", "")
+        self.over.show_over(area, self.place.currentText(), *said, alarm, s.missiles[0].away if s.missiles else 0.0)
+
+    def follow(self):
+        """Keep the missile labels at the game's arrows while the view turns."""
+        marks = self.worker.marks() if self.place.currentIndex() else None
+        self.labels.show(self.worker.area() if marks else None, marks)
+
+    def closeEvent(self, event):
+        self.timer.stop()
+        self.quick.stop()
+        self.over.close()
+        self.labels.close()
+        self.worker.close()
+        super().closeEvent(event)
+
+
+def main():
+    from acetrainer.game import connect
+    from acetrainer.worker import Worker
+    app = QApplication(sys.argv)
+    app.setStyle("Fusion")
+    if sys.platform != "win32":
+        QMessageBox.critical(None, "AceTrainer", "AceTrainer runs on the Windows PC where the game is.")
+        return 1
+    from acetrainer.pad import Hotkeys, Pad, Watcher, put_over
+    worker = Worker(connect, Pad, Hotkeys().pressed, Watcher)
+    window = Window(worker, data_folder(), put_over)
+    signal.signal(signal.SIGINT, lambda *_: window.close())      # Ctrl+C in the console closes it properly
+    worker.open()
+    window.show()
+    try:
+        return app.exec()
+    finally:
+        worker.close()
