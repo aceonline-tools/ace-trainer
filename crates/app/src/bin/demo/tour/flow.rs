@@ -739,6 +739,8 @@ fn camera(v: &mut Vec<Step>) {
                 c.app.read(3, "error", 0) == s::number_range(1.0, 1000.0),
                 format!("reason: {:?}", c.app.read(3, "error", 0)),
             )?;
+            let over = c.app.read(3, "overflow", 0);
+            expect(over.is_empty(), format!("needs more room than it gets: {over}"))?;
             expect(c.app.commands_sent().to_string() == sent, "a command was sent")?;
             expect(format!("{:?}", c.snap().settings.camera) == cam, "the engine changed")
         },
@@ -1045,6 +1047,10 @@ fn clipboard(v: &mut Vec<Step>) {
             )?;
             let text = c.app.clipboard_get();
             let snap = c.snap();
+            // After the copy and the read, the page is not wider than the window.
+            c.render();
+            let over = c.app.read(4, "overflow", 0);
+            expect(over.is_empty(), format!("needs more room than it gets: {over}"))?;
             expect(text != "not the report" && !text.is_empty(), "nothing was copied")?;
             // Every log line and every report line is there, with route names left out.
             for l in snap.log.iter() {

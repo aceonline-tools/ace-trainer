@@ -26,6 +26,7 @@ Win32, not Slint.
     scripts/demo.sh                      # opens the demo window (release, software renderer)
     scripts/demo.sh --tour <folder>      # drives the live windows with pointer and key events, checks each step,
                                          # saves PNGs in <folder> (use shots/, it is git-ignored), exit 1 on a failed check
+    scripts/demo.sh --idle 10            # opens each of the four pages and prints the CPU time used in 10 idle seconds
     scripts/check.sh                     # rustfmt check, clippy -D warnings, all tests
     scripts/windows.sh                   # type-check for x86_64-pc-windows-msvc (no linking)
 

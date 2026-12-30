@@ -81,7 +81,19 @@ export component CameraPage inherits Rectangle {
                             init => { root.p-toggle[i] = self.mid; }
                             changed mid => { root.p-toggle[i] = self.mid; }
                         }
+                        // The reason of a refused number, beside the field (the field is too short to hold it).
+                        Text {
+                            horizontal-stretch: 1;
+                            min-width: 0px;
+                            text: root.r-error[i];
+                            color: Theme.danger;
+                            font-size: Theme.fs-caption;
+                            horizontal-alignment: right;
+                            vertical-alignment: center;
+                            wrap: word-wrap;
+                        }
                         TextField {
+                            inline-error: false;
                             right: true;
                             horizontal-stretch: 0;
                             preferred-width: 112px;

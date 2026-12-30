@@ -4,7 +4,9 @@
 //!     demo                   opens the windows
 //!     demo --tour <folder>   drives them with pointer and key events, saves PNGs in <folder>, prints one line per
 //!                            check, and exits with 1 if a check failed
+//!     demo --idle <seconds>  opens each of the four pages and prints the CPU time used while it sits idle
 
+mod idle;
 mod tour;
 
 use acetrainer_app::{App, DemoBar, sink};
@@ -18,6 +20,10 @@ use std::rc::Rc;
 fn main() -> ExitCode {
     let tour_folder = std::env::args().skip_while(|a| a != "--tour").nth(1).map(PathBuf::from);
     let tour_folder_given = tour_folder.is_some();
+    let idle_seconds: Option<u64> = std::env::args()
+        .skip_while(|a| a != "--idle")
+        .nth(1)
+        .and_then(|s| s.parse().ok());
     // The demo keeps its own files in the temporary folder, never in the user's data folder.
     let data = std::env::temp_dir().join(if tour_folder.is_some() {
         "acetrainer-demo-tour"
@@ -50,6 +56,9 @@ fn main() -> ExitCode {
     });
     bar.show().expect("cannot show the window");
 
+    if let Some(seconds) = idle_seconds {
+        idle::start(app.clone(), seconds);
+    }
     // A tour that did not run to its end is a failure: it starts failed, and the tour clears it.
     let failed = Rc::new(std::cell::Cell::new(tour_folder.is_some()));
     let _tour = tour_folder.map(|folder| {
