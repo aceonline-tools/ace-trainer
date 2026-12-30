@@ -1,0 +1,134 @@
+// The big window: navigation on the left, one page on the right.
+import { Theme } from "theme.slint";
+import { Pt, View, Labels, MissileRow } from "types.slint";
+import { Button, NavItem } from "components.slint";
+import { TrainPage } from "train.slint";
+
+component Soon inherits Rectangle {
+    in property <string> title;
+    in property <string> line;
+    in property <string> tag;
+    VerticalLayout {
+        padding: Theme.s5;
+        spacing: Theme.s3;
+        alignment: start;
+        Text {
+            text: root.title;
+            color: Theme.text;
+            font-size: Theme.fs-display;
+            font-weight: 700;
+            overflow: elide;
+        }
+        Text {
+            text: root.tag;
+            color: Theme.accent;
+            font-size: Theme.fs-caption;
+            font-weight: 700;
+        }
+        Text {
+            text: root.line;
+            color: Theme.text-dim;
+            font-size: Theme.fs-body;
+            wrap: word-wrap;
+        }
+    }
+}
+
+export component MainWindow inherits Window {
+    title: "AceTrainer";
+    background: Theme.bg;
+    min-width: 480px;
+    min-height: 380px;
+    preferred-width: 680px;
+    preferred-height: 470px;
+
+    in property <View> view;
+    in property <Labels> t;
+    in property <[string]> routes;
+    in property <[MissileRow]> missiles;
+    in-out property <int> page: 0;
+    callback main-pressed();
+    callback choose-route(int);
+    callback enter-mini();
+
+    // Where things are, for the tour (see crates/app/src/bin/demo/tour.rs).
+    out property <Pt> main-center: train.main-center;
+    out property <bool> main-focused: train.main-focused;
+    out property <Pt> select-center: train.select-center;
+    out property <Pt> select-item-0: train.select-item-0;
+    out property <Pt> select-item-1: train.select-item-1;
+    out property <Pt> mini-center: mini.mid;
+    out property <Pt> min-size: { x: root.min-width, y: root.min-height };
+    public pure function nav-center(i: int) -> Pt {
+        i == 0 ? n0.mid : i == 1 ? n1.mid : i == 2 ? n2.mid : i == 3 ? n3.mid : n4.mid
+    }
+    public pure function page-title(i: int) -> string {
+        i == 0 ? t.nav-train : i == 1 ? t.nav-routes : i == 2 ? t.nav-trips : i == 3 ? t.nav-camera : t.nav-settings
+    }
+
+    // The keys of the game's hotkeys also work here, so the labels on the button are true.
+    FocusScope {
+        focus-on-tab-navigation: false;
+        init => { self.focus(); }
+        key-pressed(e) => {
+            if (root.page == 0 && root.view.button-enabled && e.text == root.view.hotkey-key) {
+                root.main-pressed();
+                return accept;
+            }
+            return reject;
+        }
+    HorizontalLayout {
+        Rectangle {
+            width: 168px;
+            background: Theme.surface;
+            Rectangle {
+                x: parent.width - 1px;
+                width: 1px;
+                background: Theme.border;
+            }
+            VerticalLayout {
+                padding: Theme.s3;
+                spacing: Theme.s1;
+                Text {
+                    text: "AceTrainer";
+                    color: Theme.text;
+                    font-size: Theme.fs-title;
+                    font-weight: 700;
+                    height: 44px;
+                    horizontal-alignment: left;
+                    vertical-alignment: center;
+                }
+                n0 := NavItem { text: root.t.nav-train; active: root.page == 0; clicked => { root.page = 0; } }
+                n1 := NavItem { text: root.t.nav-routes; active: root.page == 1; clicked => { root.page = 1; } }
+                n2 := NavItem { text: root.t.nav-trips; active: root.page == 2; clicked => { root.page = 2; } }
+                n3 := NavItem { text: root.t.nav-camera; active: root.page == 3; clicked => { root.page = 3; } }
+                n4 := NavItem { text: root.t.nav-settings; active: root.page == 4; clicked => { root.page = 4; } }
+                Rectangle { }
+                // T5: the About place (AboutSlint) goes in the settings page, under the log.
+                mini := Button {
+                    text: root.t.mini;
+                    clicked => { root.enter-mini(); }
+                }
+            }
+        }
+        Rectangle {
+            // Always built, so the other pages cost nothing to switch to. Off the page, nothing in it takes focus.
+            train := TrainPage {
+                visible: root.page == 0;
+                active: root.page == 0;
+                view: root.view;
+                t: root.t;
+                routes: root.routes;
+                missiles: root.missiles;
+                main-pressed => { root.main-pressed(); }
+                choose-route(i) => { root.choose-route(i); }
+            }
+            if root.page != 0: Soon {
+                title: root.page-title(root.page);
+                tag: root.t.soon-title;
+                line: root.t.soon-line;
+            }
+        }
+    }
+    }
+}

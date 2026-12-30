@@ -1,0 +1,239 @@
+// The main (train) view. It only draws a View and reports clicks; it never decides anything.
+import { Theme } from "theme.slint";
+import { Tone, ButtonKind, Pt, View, Labels, MissileRow } from "types.slint";
+import { Button, Select, Chip, Progress, Tile } from "components.slint";
+
+export component TrainPage inherits Rectangle {
+    in property <View> view;
+    in property <bool> active: true;
+    in property <Labels> t;
+    in property <[string]> routes;
+    in property <[MissileRow]> missiles;
+    callback main-pressed();
+    callback choose-route(int);
+    out property <Pt> main-center: main.mid;
+    out property <bool> main-focused: main.has-focus;
+    out property <Pt> select-center: select.mid;
+    // The first two list items, so the tour can find the rest.
+    out property <Pt> select-item-0: select.item-center(0);
+    out property <Pt> select-item-1: select.item-center(1);
+
+    VerticalLayout {
+        Rectangle {
+          // A thin bar shows that there is more below (it is only shown when there is).
+          Rectangle {
+            x: parent.width - 6px;
+            y: 2px + (parent.height - 4px) * (-flick.content-y / flick.content-height);
+            width: 3px;
+            height: (parent.height - 4px) * min(1.0, flick.height / flick.content-height);
+            border-radius: 2px;
+            background: Theme.border;
+            visible: flick.content-height > flick.height + 1px;
+          }
+          flick := Flickable {
+            VerticalLayout {
+                padding: Theme.s4;
+                padding-left: Theme.s5;
+                padding-right: Theme.s5;
+                spacing: Theme.s3;
+                alignment: start;
+
+                // State and flight progress
+                Rectangle {
+                    background: Theme.surface;
+                    border-radius: Theme.radius-card;
+                    border-width: 1px;
+                    border-color: Theme.border;
+                    min-height: card.min-height;
+                    card := VerticalLayout {
+                        padding: Theme.s4;
+                        spacing: Theme.s2;
+                        HorizontalLayout {
+                            spacing: Theme.s3;
+                            Text {
+                                text: root.view.state;
+                                color: Theme.tone-color(root.view.state-tone, Theme.text);
+                                font-size: Theme.fs-display;
+                                font-weight: 700;
+                                vertical-alignment: center;
+                                overflow: elide;
+                                min-width: 0px;
+                            }
+                            Chip {
+                                horizontal-stretch: 0;
+                                y: (parent.height - self.height) / 2;
+                                text: root.view.link;
+                                tone: root.view.connected ? Tone.good : Tone.warn;
+                            }
+                        }
+                        Text {
+                            text: root.view.detail != "" ? root.view.detail : root.view.link-why;
+                            color: Theme.text-dim;
+                            font-size: Theme.fs-body;
+                            overflow: elide;
+                        }
+                        HorizontalLayout {
+                            spacing: Theme.s3;
+                            Progress {
+                                y: (parent.height - self.height) / 2;
+                                value: root.view.progress;
+                                active: root.view.has-progress;
+                            }
+                            Text {
+                                text: root.view.progress-text;
+                                color: Theme.text;
+                                font-size: Theme.fs-body;
+                                font-weight: 600;
+                                horizontal-alignment: right;
+                                width: root.view.progress-text == "" ? 0px : 44px;
+                            }
+                        }
+                    }
+                }
+
+                // Why it stopped
+                if root.view.error != "": Rectangle {
+                    background: Theme.tone-soft(Tone.danger);
+                    border-radius: Theme.radius-card;
+                    border-width: 1px;
+                    border-color: Theme.danger;
+                    min-height: err.min-height;
+                    err := VerticalLayout {
+                        padding: Theme.s3;
+                        spacing: Theme.s1;
+                        Text {
+                            text: root.view.error-title;
+                            color: Theme.danger;
+                            font-size: Theme.fs-caption;
+                            font-weight: 700;
+                        }
+                        Text {
+                            text: root.view.error;
+                            color: Theme.text;
+                            font-size: Theme.fs-body;
+                            wrap: word-wrap;
+                        }
+                    }
+                }
+
+                // Missiles, the most urgent first
+                if root.view.missile-count > 0: Rectangle {
+                    background: Theme.tone-soft(Tone.warn);
+                    border-radius: Theme.radius-card;
+                    border-width: 1px;
+                    border-color: Theme.warn.with-alpha(0.55);
+                    min-height: mis.min-height;
+                    mis := VerticalLayout {
+                        padding: Theme.s3;
+                        spacing: Theme.s1;
+                        Text {
+                            text: root.t.missiles + " (" + root.view.missile-count + ")";
+                            color: Theme.warn;
+                            font-size: Theme.fs-caption;
+                            font-weight: 700;
+                        }
+                        for m[i] in root.missiles: Text {
+                            text: m.text;
+                            color: i == 0 ? Theme.text : Theme.text-dim;
+                            font-size: i == 0 ? Theme.fs-body : Theme.fs-caption;
+                            font-weight: i == 0 ? 600 : 400;
+                            overflow: elide;
+                        }
+                        if root.view.missile-more != "": Text {
+                            text: root.view.missile-more;
+                            color: Theme.text-dim;
+                            font-size: Theme.fs-caption;
+                        }
+                    }
+                }
+
+                // Route choice
+                VerticalLayout {
+                    spacing: Theme.s1;
+                    HorizontalLayout {
+                        spacing: Theme.s3;
+                        Text {
+                            text: root.t.route;
+                            color: Theme.text-dim;
+                            font-size: Theme.fs-caption;
+                        }
+                        if root.view.running: Text {
+                            text: root.t.locked;
+                            color: Theme.text-dim;
+                            font-size: Theme.fs-caption;
+                            horizontal-alignment: right;
+                            overflow: elide;
+                            min-width: 0px;
+                        }
+                    }
+                    select := Select {
+                        items: root.routes;
+                        index: root.view.route-index;
+                        hint: root.view.route-hint;
+                        enabled: root.active && root.view.route-enabled;
+                        chose(i) => { root.choose-route(i); }
+                    }
+                }
+
+                // Figures
+                HorizontalLayout {
+                    spacing: Theme.s3;
+                    Tile {
+                        label: root.t.cards;
+                        value: root.view.cards;
+                        note: root.view.cards-note;
+                        tone: root.view.cards-tone;
+                    }
+                    Tile {
+                        label: root.t.returns;
+                        value: root.view.returns;
+                        note: root.view.returns-note;
+                        tone: root.view.returns-tone;
+                    }
+                    Tile {
+                        compact: true;
+                        label: root.t.hp;
+                        value: root.view.hp;
+                        bar: root.view.has-hp ? root.view.hp-frac : -1;
+                        tone: root.view.hp-frac < 0.3 && root.view.has-hp ? Tone.danger : Tone.neutral;
+                    }
+                }
+            }
+          }
+        }
+
+        // Footer: why Start is off, and the one main button
+        Rectangle {
+            height: foot.min-height + 2 * Theme.s3;
+            background: Theme.surface;
+            Rectangle {
+                height: 1px;
+                y: 0px;
+                background: Theme.border;
+            }
+            foot := HorizontalLayout {
+                padding-left: Theme.s5;
+                padding-right: Theme.s5;
+                padding-top: Theme.s3;
+                padding-bottom: Theme.s3;
+                spacing: Theme.s4;
+                Text {
+                    text: root.view.reason;
+                    color: Theme.warn;
+                    font-size: Theme.fs-body;
+                    vertical-alignment: center;
+                    wrap: word-wrap;
+                    min-width: 0px;
+                }
+                main := Button {
+                    text: root.view.button;
+                    hotkey: root.view.hotkey;
+                    kind: root.view.button-kind;
+                    enabled: root.active && root.view.button-enabled;
+                    width: max(150px, self.min-width);
+                    clicked => { root.main-pressed(); }
+                }
+            }
+        }
+    }
+}

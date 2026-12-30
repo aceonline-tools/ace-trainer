@@ -1,0 +1,125 @@
+// Mini mode: a small, borderless, always-on-top window that can be dragged by its top strip.
+import { Theme } from "theme.slint";
+import { Tone, Pt, View, Labels } from "types.slint";
+import { Button, Chip, Progress } from "components.slint";
+
+export component MiniWindow inherits Window {
+    title: "AceTrainer";
+    no-frame: true;
+    always-on-top: true;
+    background: Theme.bg;
+    width: 300px;
+    height: 188px;
+
+    in property <View> view;
+    in property <Labels> t;
+    callback main-pressed();
+    callback expand();
+    /// The window should move by this much (logical pixels).
+    callback drag(length, length);
+
+    out property <Pt> main-center: main.mid;
+    out property <Pt> expand-center: back.mid;
+    out property <Pt> drag-center: { x: strip.absolute-position.x + 24px, y: strip.absolute-position.y + strip.height / 2 };
+    out property <bool> main-focused: main.has-focus;
+
+    FocusScope {
+        focus-on-tab-navigation: false;
+        init => { self.focus(); }
+        key-pressed(e) => {
+            if (root.view.button-enabled && e.text == root.view.hotkey-key) {
+                root.main-pressed();
+                return accept;
+            }
+            return reject;
+        }
+        Rectangle {
+            border-width: 1px;
+            border-color: Theme.border;
+            VerticalLayout {
+                padding: Theme.s3;
+                spacing: Theme.s2;
+                strip := Rectangle {
+                    height: Theme.control-h;
+                    drag-area := TouchArea {
+                        mouse-cursor: move;
+                        moved => {
+                            if (self.pressed) {
+                                root.drag(self.mouse-x - self.pressed-x, self.mouse-y - self.pressed-y);
+                            }
+                        }
+                    }
+                    HorizontalLayout {
+                        spacing: Theme.s2;
+                        Text {
+                            text: root.view.state;
+                            color: Theme.tone-color(root.view.state-tone, Theme.text);
+                            font-size: Theme.fs-body;
+                            font-weight: 700;
+                            vertical-alignment: center;
+                            overflow: elide;
+                            min-width: 0px;
+                        }
+                        Chip {
+                            y: (parent.height - self.height) / 2;
+                            text: root.view.link;
+                            tone: root.view.connected ? Tone.good : Tone.warn;
+                        }
+                        back := Button {
+                            text: root.t.expand;
+                            clicked => { root.expand(); }
+                        }
+                    }
+                }
+                HorizontalLayout {
+                    spacing: Theme.s3;
+                    Progress {
+                        y: (parent.height - self.height) / 2;
+                        value: root.view.progress;
+                        active: root.view.has-progress;
+                    }
+                    Text {
+                        text: root.view.progress-text;
+                        color: Theme.text;
+                        font-size: Theme.fs-caption;
+                        font-weight: 600;
+                        horizontal-alignment: right;
+                        width: 36px;
+                    }
+                }
+                HorizontalLayout {
+                    spacing: Theme.s3;
+                    Text {
+                        text: root.t.returns + " " + root.view.returns;
+                        color: Theme.tone-color(root.view.returns-tone, Theme.text-dim);
+                        font-size: Theme.fs-caption;
+                        overflow: elide;
+                        min-width: 0px;
+                    }
+                    Text {
+                        text: root.t.cards + " " + root.view.cards;
+                        color: Theme.tone-color(root.view.cards-tone, Theme.text-dim);
+                        font-size: Theme.fs-caption;
+                        horizontal-alignment: right;
+                        overflow: elide;
+                        min-width: 0px;
+                    }
+                }
+                Text {
+                    text: root.view.nearest != "" ? root.view.nearest : root.view.reason != "" ? root.view.reason : root.t.no-missiles;
+                    color: root.view.nearest != "" || root.view.reason != "" ? Theme.warn : Theme.text-dim;
+                    font-size: Theme.fs-caption;
+                    font-weight: root.view.nearest != "" ? 600 : 400;
+                    overflow: elide;
+                }
+                main := Button {
+                    text: root.view.button;
+                    hotkey: root.view.hotkey;
+                    kind: root.view.button-kind;
+                    enabled: root.view.button-enabled;
+                    clicked => { root.main-pressed(); }
+                }
+            }
+        }
+    }
+}

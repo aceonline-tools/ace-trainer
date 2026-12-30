@@ -1,0 +1,69 @@
+// Plain data between Rust and the .slint files. No user text is written here.
+
+export enum Tone { neutral, good, warn, danger }
+
+export enum ButtonKind { primary, secondary, danger }
+
+/// A point in window coordinates. The tour uses it to find what to click.
+export struct Pt { x: length, y: length }
+
+export struct MissileRow { text: string }
+
+/// Words that never change while the app runs. Rust fills them once from strings.rs.
+export struct Labels {
+    nav-train: string,
+    nav-routes: string,
+    nav-trips: string,
+    nav-camera: string,
+    nav-settings: string,
+    soon-title: string,
+    soon-line: string,
+    mini: string,
+    expand: string,
+    route: string,
+    locked: string,
+    cards: string,
+    returns: string,
+    hp: string,
+    missiles: string,
+    no-missiles: string,
+    progress: string,
+}
+
+/// Everything the train view and the mini mode show, ready as text. Rust builds it from a Snapshot and sets
+/// it only when it differs from the last one.
+export struct View {
+    connected: bool,
+    link: string,
+    link-why: string,
+    state: string,
+    state-tone: Tone,
+    detail: string,
+    running: bool,
+    has-progress: bool,
+    progress: float,
+    progress-text: string,
+    route-index: int,
+    route-hint: string,
+    route-enabled: bool,
+    cards: string,
+    cards-note: string,
+    cards-tone: Tone,
+    returns: string,
+    returns-note: string,
+    returns-tone: Tone,
+    has-hp: bool,
+    hp: string,
+    hp-frac: float,
+    missile-count: int,
+    missile-more: string,
+    nearest: string,
+    error-title: string,
+    error: string,
+    button: string,
+    hotkey: string,
+    hotkey-key: string,
+    button-kind: ButtonKind,
+    button-enabled: bool,
+    reason: string,
+}

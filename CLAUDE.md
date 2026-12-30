@@ -24,7 +24,8 @@ Win32, not Slint.
 ## Commands
 
     scripts/demo.sh                      # opens the demo window (release, software renderer)
-    scripts/demo.sh --probe <folder>     # drives itself: clicks, presses a key, saves 3 PNGs in <folder>
+    scripts/demo.sh --tour <folder>      # drives the live windows with pointer and key events, checks each step,
+                                         # saves PNGs in <folder> (use shots/, it is git-ignored), exit 1 on a failed check
     scripts/check.sh                     # rustfmt check, clippy -D warnings, all tests
     scripts/windows.sh                   # type-check for x86_64-pc-windows-msvc (no linking)
 
@@ -77,14 +78,14 @@ measurement on a Windows machine (Task Manager / `Get-Process`, a few minutes, s
 | --- | --- |
 | Formatting, lints, logic | `scripts/check.sh` passes (it runs `cargo test`). Port a Python test as a Rust test. |
 | It compiles for Windows | `scripts/windows.sh` finishes with no errors or warnings. |
-| The UI looks and works | `scripts/demo.sh --probe <folder>`, then **open the PNGs and look at them**: text cut off, accents, contrast, button states. Passing tests do not show this. |
+| The UI looks and works | `scripts/demo.sh --tour shots`, then **open the PNGs and look at them**: text cut off, accents, contrast, button states. Passing tests do not show this. |
 | No redraw or work while idle | A test that counts snapshots / sink calls (see `Publisher`), plus reading the code for timers. |
 | Python behaviour is kept | The same case as in the named Python test, in a Rust test. |
 
 Only a Windows machine can prove: that the `.exe` runs, the software renderer and fonts (Segoe UI) with Vietnamese
 accents, DPI scaling, memory reading and offsets, input, the overlay above the game, hotkeys, `Drop` cleanup on
 a real panic, and every number in the resource budget. Say plainly what was not run on Windows.
-The probe on macOS proves the layout of the software renderer only.
+The tour on macOS proves the layout of the software renderer only.
 
 ## Docs
 

@@ -1,3 +1,3 @@
 fn main() {
-    slint_build::compile("ui/demo.slint").expect("the .slint file does not compile");
+    slint_build::compile("ui/app.slint").expect("the .slint file does not compile");
 }

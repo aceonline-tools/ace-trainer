@@ -5,16 +5,19 @@ version.workspace = true
 publish.workspace = true
 build = "build.rs"
 
+[lib]
+path = "src/lib.rs"
+
 [[bin]]
 name = "demo"
-path = "src/bin/demo.rs"
+path = "src/bin/demo/main.rs"
 
 [dependencies]
 acetrainer-core = { path = "../core" }
 acetrainer-sim = { path = "../sim" }
 # Software renderer only: no Skia, no FemtoVG, no Qt, no accessibility.
 slint = { version = "=1.19.1", default-features = false, features = ["std", "compat-1-2", "backend-winit", "renderer-software"] }
-# Writes the probe's PNG.
+# Writes the tour's PNGs (demo only).
 png = "0.18"
 
 [build-dependencies]

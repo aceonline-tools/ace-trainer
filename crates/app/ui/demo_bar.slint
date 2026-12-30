@@ -1,0 +1,45 @@
+// DEMO ONLY. A small window with one button for each simulated scene. It is not part of the product.
+import { Theme } from "theme.slint";
+import { Button, Toggle } from "components.slint";
+
+export component DemoBar inherits Window {
+    title: "AceTrainer demo";
+    background: Theme.bg;
+    preferred-width: 460px;
+    preferred-height: 430px;
+    min-width: 300px;
+    min-height: 200px;
+    in property <string> heading;
+    in property <string> hold-text;
+    in property <[string]> scenes;
+    in-out property <bool> hold;
+    callback scene(string);
+
+    VerticalLayout {
+        padding: Theme.s3;
+        spacing: Theme.s3;
+        Text {
+            text: root.heading;
+            color: Theme.warn;
+            font-size: Theme.fs-body;
+            font-weight: 700;
+            wrap: word-wrap;
+        }
+        Toggle {
+            text: root.hold-text;
+            checked <=> root.hold;
+        }
+        Flickable {
+            content-height: grid.preferred-height;
+            grid := GridLayout {
+                spacing: Theme.s2;
+                for name[i] in root.scenes: Button {
+                    row: floor(i / 3);
+                    col: mod(i, 3);
+                    text: name;
+                    clicked => { root.scene(name); }
+                }
+            }
+        }
+    }
+}

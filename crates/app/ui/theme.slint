@@ -1,0 +1,46 @@
+// Design tokens, defined once. Dark theme. Every colour, size and gap in the other files comes from here.
+// Contrast (WCAG): text on bg 14:1, text-dim on surface 6:1, on-accent on accent 7:1.
+import { Tone } from "types.slint";
+
+export global Theme {
+    // Colour
+    out property <color> bg: #13151a;
+    out property <color> surface: #1b1e25;
+    out property <color> surface-2: #252932;
+    out property <color> border: #373d4a;
+    out property <color> text: #e9ebf0;
+    out property <color> text-dim: #a3aab7;
+    // The one accent.
+    out property <color> accent: #6aa4f7;
+    out property <color> on-accent: #0c1424;
+    // Meaning only: good, warn, danger.
+    out property <color> good: #54c895;
+    out property <color> warn: #f0b650;
+    out property <color> danger: #f27474;
+
+    // Spacing scale
+    out property <length> s1: 4px;
+    out property <length> s2: 8px;
+    out property <length> s3: 12px;
+    out property <length> s4: 16px;
+    out property <length> s5: 24px;
+
+    // Type scale
+    out property <length> fs-caption: 12px;
+    out property <length> fs-body: 14px;
+    out property <length> fs-title: 18px;
+    out property <length> fs-display: 24px;
+
+    // Shape
+    out property <length> radius: 8px;
+    out property <length> radius-card: 12px;
+    out property <length> control-h: 36px;
+    out property <duration> quick: 90ms;
+
+    public pure function tone-color(t: Tone, neutral: color) -> color {
+        t == Tone.good ? good : t == Tone.warn ? warn : t == Tone.danger ? danger : neutral
+    }
+    public pure function tone-soft(t: Tone) -> color {
+        t == Tone.good ? #54c8952b : t == Tone.warn ? #f0b6502b : t == Tone.danger ? #f274742b : surface-2
+    }
+}
