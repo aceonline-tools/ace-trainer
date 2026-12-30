@@ -48,7 +48,27 @@ pub fn steps() -> Vec<Step> {
         },
         None,
     ));
-    // The folder may have no city trip left (an earlier step forgot it): one is recorded, as a player does (F7).
+    v.push(trip_exists());
+    a1_proof(&mut v);
+    for page in [1, 2, 3, 4] {
+        lock_flow(&mut v, page, false);
+    }
+    for page in [1, 2, 3, 4] {
+        lock_flow(&mut v, page, true);
+    }
+    dialogs(&mut v);
+    camera(&mut v);
+    settings(&mut v);
+    clipboard(&mut v);
+    restart(&mut v);
+    first_setup(&mut v);
+    v
+}
+
+// ---- helpers ----
+
+/// The folder may have no city trip left (an earlier step forgot it): one is recorded, as a player does (F7).
+fn trip_exists() -> Step {
     let mut trip = step(
         "flow: a city trip exists (recorded with F7 if there is none)",
         |c| {
@@ -67,23 +87,8 @@ pub fn steps() -> Vec<Step> {
         None,
     );
     trip.limit = std::time::Duration::from_secs(12);
-    v.push(trip);
-    a1_proof(&mut v);
-    for page in [1, 2, 3, 4] {
-        lock_flow(&mut v, page, false);
-    }
-    for page in [1, 2, 3, 4] {
-        lock_flow(&mut v, page, true);
-    }
-    camera(&mut v);
-    settings(&mut v);
-    clipboard(&mut v);
-    restart(&mut v);
-    first_setup(&mut v);
-    v
+    trip
 }
-
-// ---- helpers ----
 
 /// Starts the story again from idle (the engine's own scene, not held), and shows `page`.
 fn idle_on(c: &Ctx, page: i32) -> Res {
@@ -200,21 +205,54 @@ fn lock_state(c: &Ctx, page: i32, locked: bool) -> Res {
     // The banner is an element that comes and goes: it exists once the window has been drawn.
     c.render();
     let flag = if locked { "1" } else { "0" };
-    let usable = if locked { "0" } else { "1" };
-    let reads: &[&str] = match page {
-        1 => &["record-enabled", "delete-enabled"],
-        2 => &["record-enabled", "forget-enabled"],
-        4 => &["id-enabled", "limit-enabled", "cards-enabled"],
-        _ => &[],
-    };
+    // Every control Python locks: its enabled state. A city's Forget is usable only when it has trips.
+    let snap = c.snap();
+    let mut reads: Vec<(&str, i32, bool)> = Vec::new();
+    match page {
+        1 => {
+            reads.extend([
+                ("record-enabled", 0, true),
+                ("rename-enabled", 0, true),
+                ("delete-enabled", 0, true),
+            ]);
+            reads.extend((0..4).map(|i| ("row-enabled", i, true)));
+        }
+        2 => {
+            reads.push(("record-enabled", 0, true));
+            reads.extend(
+                snap.trips
+                    .iter()
+                    .enumerate()
+                    .map(|(i, t)| ("forget-enabled", i as i32, t.count > 0)),
+            );
+        }
+        4 => reads.extend([
+            ("id-enabled", 0, true),
+            ("limit-enabled", 0, true),
+            ("cards-enabled", 0, true),
+        ]),
+        _ => {}
+    }
     if !reads.is_empty() {
         expect(c.app.read(page, "locked", 0) == flag, format!("page {page}: lock flag"))?;
     }
-    for id in reads {
-        expect(
-            c.app.read(page, id, 0) == usable,
-            format!("page {page}: {id} is {}", c.app.read(page, id, 0)),
-        )?;
+    for (id, row, can) in reads {
+        let want = if can && !locked { "1" } else { "0" };
+        let got = c.app.read(page, id, row);
+        expect(got == want, format!("page {page}: {id} {row} is {got}, wanted {want}"))?;
+    }
+    // Nothing is open: no editor, no question.
+    match page {
+        1 => expect(
+            c.app.read(1, "rename-open", 0) == "0" && c.app.read(1, "confirm-open", 0) == "0",
+            "routes: an editor or a question is open",
+        )?,
+        2 => {
+            for i in 0..snap.trips.len() as i32 {
+                expect(c.app.read(2, "confirm-open", i) == "0", "trips: a question is open")?;
+            }
+        }
+        _ => {}
     }
     if matches!(page, 1 | 2 | 4) {
         let banner = c.app.read(page, "banner", 0);
@@ -955,44 +993,9 @@ fn settings(v: &mut Vec<Step>) {
 
 // ---- The copy button ----
 
-/// Whether the clipboard holds something that is not text (macOS only; elsewhere it cannot be asked).
-fn clipboard_has_other_things() -> bool {
-    match std::process::Command::new("osascript")
-        .args(["-e", "clipboard info"])
-        .output()
-    {
-        Ok(out) if out.status.success() => !String::from_utf8_lossy(&out.stdout).trim().is_empty(),
-        _ => true,
-    }
-}
-
-/// Puts back the text that the clipboard held before the tour (nothing if the tour never took it).
-pub fn restore_clipboard(c: &Ctx) {
-    if let Some(text) = c.clip.borrow_mut().take() {
-        c.app.clipboard_set(&text);
-    }
-}
-
+/// The copy goes to the tour's stand-in (see `App::use_fake_clipboard`): the tour has no way to the system clipboard.
 fn clipboard(v: &mut Vec<Step>) {
     let name = |what: &str| format!("copy report: {what}");
-    v.push(step(
-        &name("the clipboard before is kept (text only)"),
-        |c| {
-            let text = c.app.clipboard_get();
-            if text.is_empty() && clipboard_has_other_things() {
-                println!(
-                    "      skip: the clipboard holds something that is not text (or cannot be asked); it is left alone"
-                );
-                *c.note.borrow_mut() = "skip".into();
-            } else {
-                *c.clip.borrow_mut() = Some(text);
-                *c.note.borrow_mut() = String::new();
-            }
-            ok()
-        },
-        |_| ok(),
-        None,
-    ));
     v.push(step(
         &name("rename a route to a secret name, so a log line holds it"),
         |c| {
@@ -1029,43 +1032,32 @@ fn clipboard(v: &mut Vec<Step>) {
     v.push(step(
         &name("the button copies, and says so"),
         |c| {
-            if *c.note.borrow() == "skip" {
-                return ok();
-            }
-            // Something else is on the clipboard now, so the copy can be seen.
+            // Something else is held now, so the copy can be seen.
             c.app.clipboard_set("not the report");
             c.click(Target::Nav(4))?;
             c.click(at(4, "copy", 0))
         },
         |c| {
-            if *c.note.borrow() == "skip" {
-                return ok();
-            }
             expect(
                 c.app.read(4, "copy-button", 0) == s::COPIED,
-                "the page does not say it worked",
+                format!(
+                    "the page says {:?}, not {:?}",
+                    c.app.read(4, "copy-button", 0),
+                    s::COPIED
+                ),
             )?;
-            let text = c.app.clipboard_get();
+            let text = c.app.fake_clipboard_text();
             let snap = c.snap();
             // After the copy and the read, the page is not wider than the window.
             c.render();
             let over = c.app.read(4, "overflow", 0);
             expect(over.is_empty(), format!("needs more room than it gets: {over}"))?;
+            // It is the text the app builds (privacy of that text has unit tests in pages.rs): log plus report.
+            expect(
+                text == acetrainer_app::pages::report_text(&snap),
+                "not the report's text",
+            )?;
             expect(text != "not the report" && !text.is_empty(), "nothing was copied")?;
-            // Every log line and every report line is there, with route names left out.
-            for l in snap.log.iter() {
-                let want = hide_names(&l.text);
-                expect(
-                    text.lines().any(|line| line.ends_with(&want)),
-                    format!("log line missing: {want}"),
-                )?;
-            }
-            for l in snap.report.iter() {
-                expect(
-                    text.lines().any(|line| line == hide_names(l)),
-                    format!("report line missing: {l}"),
-                )?;
-            }
             // No ID, route name or file path.
             expect(
                 !text.contains(&snap.settings.id.to_string()),
@@ -1077,7 +1069,6 @@ fn clipboard(v: &mut Vec<Step>) {
                     format!("the report holds the route name {:?}", r.name),
                 )?;
             }
-            expect(!text.contains("Bí mật QXZ"), "the secret name is in the report")?;
             let folder = c.data.to_string_lossy().to_string();
             expect(
                 !text.contains(&folder) && !text.contains(".json"),
@@ -1086,35 +1077,6 @@ fn clipboard(v: &mut Vec<Step>) {
         },
         Some("settings-flow-copied"),
     ));
-    v.push(step(
-        &name("the clipboard is put back"),
-        |c| {
-            restore_clipboard(c);
-            ok()
-        },
-        |c| expect(c.clip.borrow().is_none(), "not put back"),
-        None,
-    ));
-}
-
-/// A log line as the report shows it: what stands between « and » is hidden.
-fn hide_names(line: &str) -> String {
-    let (mut out, mut inside) = (String::new(), false);
-    for ch in line.chars() {
-        match ch {
-            '«' if !inside => {
-                inside = true;
-                out.push_str("«…");
-            }
-            '»' if inside => {
-                inside = false;
-                out.push(ch);
-            }
-            _ if inside => {}
-            _ => out.push(ch),
-        }
-    }
-    out
 }
 
 // ---- Restart ----
@@ -1356,4 +1318,213 @@ fn first_setup(v: &mut Vec<Step>) {
         |c| expect(c.app.page() == 0, "page"),
         None,
     ));
+}
+
+// ---- Dialogs act on what they were opened for ----
+
+fn index_of(c: &Ctx, id: &str) -> Result<i32, String> {
+    c.snap()
+        .routes
+        .iter()
+        .position(|r| r.id == id)
+        .map(|i| i as i32)
+        .ok_or_else(|| "the route is not in the list".to_string())
+}
+
+/// Two routes with one name: a rename or delete dialog opened for A must close when B is chosen, and never act on B.
+/// Cities: a question opened for a city closes when that city has nothing left, and it names the city, not the row.
+fn dialogs(v: &mut Vec<Step>) {
+    const SAME: &str = "Cặp đôi";
+    let name = |what: &str| format!("dialogs: {what}");
+    v.push(step(
+        &name("idle, routes page, the first route is chosen"),
+        |c| {
+            idle_on(c, 1)?;
+            Ok(())
+        },
+        |c| {
+            expect(
+                c.snap().main_button() == MainButton::Start && c.app.page() == 1,
+                "not idle",
+            )
+        },
+        None,
+    ));
+    // Name two routes alike. Notes: "A id|B id".
+    for (which, label) in [(0usize, "first"), (1, "second")] {
+        v.push(step(
+            &name(&format!("the {label} route is chosen")),
+            move |c| {
+                let snap = c.snap();
+                // The second is any route that is not the first one.
+                let mut ids: Vec<String> = c.note.borrow().split('|').map(str::to_owned).collect();
+                let id = if which == 0 {
+                    snap.routes[0].id.clone()
+                } else {
+                    snap.routes
+                        .iter()
+                        .find(|r| r.id != ids[0])
+                        .map(|r| r.id.clone())
+                        .ok_or("one route only")?
+                };
+                ids.truncate(which);
+                ids.push(id.clone());
+                *c.note.borrow_mut() = ids.join("|");
+                c.click(at(1, "row", index_of(c, &id)?))
+            },
+            move |c| {
+                let id = c.note.borrow().split('|').nth(which).unwrap_or("").to_owned();
+                expect(c.snap().settings.route.as_deref() == Some(id.as_str()), "not chosen")
+            },
+            None,
+        ));
+        v.push(step(
+            &name(&format!("the {label} route is renamed to the shared name")),
+            |c| c.click(at(1, "rename", 0)),
+            |c| expect(c.app.read(1, "rename-open", 0) == "1", "no rename field"),
+            None,
+        ));
+        v.push(step(
+            &name(&format!("the {label} name is typed")),
+            |c| {
+                clear_field(c);
+                type_text(c, SAME);
+                c.key(Key::Return);
+                ok()
+            },
+            move |c| {
+                let id = c.note.borrow().split('|').nth(which).unwrap_or("").to_owned();
+                let named = c.snap().routes.iter().any(|r| r.id == id && r.name == SAME);
+                expect(named, "not renamed")
+            },
+            None,
+        ));
+        if which == 0 {
+            // The first set the note to one id; the next step adds the second.
+        }
+    }
+    v.push(step(
+        &name("A is chosen and its rename field opens, with a new name typed but not accepted"),
+        |c| {
+            let a = c.note.borrow().split('|').next().unwrap_or("").to_owned();
+            c.click(at(1, "row", index_of(c, &a)?))
+        },
+        |c| {
+            let a = c.note.borrow().split('|').next().unwrap_or("").to_owned();
+            expect(
+                c.snap().settings.route.as_deref() == Some(a.as_str()),
+                "A is not chosen",
+            )
+        },
+        None,
+    ));
+    v.push(step(
+        &name("rename opens for A"),
+        |c| c.click(at(1, "rename", 0)),
+        |c| expect(c.app.read(1, "rename-open", 0) == "1", "no rename field"),
+        None,
+    ));
+    v.push(step(
+        &name("a new name is typed (not accepted), then B is chosen: the dialog closes and nothing is renamed"),
+        |c| {
+            clear_field(c);
+            type_text(c, "Không được đổi");
+            *c.note.borrow_mut() += &format!("|{}", c.app.commands_sent());
+            let b = c.note.borrow().split('|').nth(1).unwrap_or("").to_owned();
+            c.click(at(1, "row", index_of(c, &b)?))
+        },
+        |c| {
+            let note = c.note.borrow().clone();
+            let parts: Vec<&str> = note.split('|').collect();
+            let (a, b, sent): (&str, &str, u32) = (parts[0], parts[1], parts[2].parse().unwrap_or(0));
+            let snap = c.snap();
+            expect(snap.settings.route.as_deref() == Some(b), "B is not chosen")?;
+            expect(
+                c.app.read(1, "rename-open", 0) == "0",
+                "the rename field stays open for B",
+            )?;
+            expect(c.app.commands_sent() == sent + 1, "more than the choice was sent")?;
+            let same = |id: &str| snap.routes.iter().any(|r| r.id == id && r.name == SAME);
+            expect(same(a) && same(b), "a route was renamed")
+        },
+        Some("dialogs-rename-closed"),
+    ));
+    v.push(step(
+        &name("delete asks for B"),
+        |c| c.click(at(1, "delete", 0)),
+        |c| expect(c.app.read(1, "confirm-open", 0) == "1", "no question"),
+        None,
+    ));
+    v.push(step(
+        &name("A is chosen: the question closes and nothing is deleted"),
+        |c| {
+            *c.note.borrow_mut() += &format!("|{}", c.snap().routes.len());
+            let a = c.note.borrow().split('|').next().unwrap_or("").to_owned();
+            c.click(at(1, "row", index_of(c, &a)?))
+        },
+        |c| {
+            let note = c.note.borrow().clone();
+            let parts: Vec<&str> = note.split('|').collect();
+            let count: usize = parts[3].parse().unwrap_or(0);
+            expect(c.snap().settings.route.as_deref() == Some(parts[0]), "A is not chosen")?;
+            expect(c.app.read(1, "confirm-open", 0) == "0", "the question stays open for A")?;
+            expect(c.snap().routes.len() == count, "a route was deleted")
+        },
+        Some("dialogs-delete-closed"),
+    ));
+    // Cities.
+    v.push(trip_exists());
+    v.push(step(
+        &name("a forget question opens for the city that has trips"),
+        |c| {
+            idle_on(c, 2)?;
+            Ok(())
+        },
+        |c| {
+            expect(
+                c.app.page() == 2 && c.snap().main_button() == MainButton::Start,
+                "not idle",
+            )
+        },
+        None,
+    ));
+    v.push(step(
+        &name("the question is open"),
+        |c| {
+            let row = c.snap().trips.iter().position(|t| t.count > 0).ok_or("no trips")?;
+            *c.note.borrow_mut() = format!("{row}|{}", c.snap().trips[row].city);
+            c.click(at(2, "forget", row as i32))
+        },
+        |c| {
+            let row: i32 = c.note.borrow().split('|').next().unwrap_or("0").parse().unwrap_or(0);
+            expect(c.app.read(2, "confirm-open", row) == "1", "no question")
+        },
+        None,
+    ));
+    v.push(step(
+        &name("the engine forgets that city (from elsewhere): the question closes, the app sends nothing"),
+        |c| {
+            let city: u32 = c.note.borrow().split('|').nth(1).unwrap_or("0").parse().unwrap_or(0);
+            *c.note.borrow_mut() += &format!("|{}", c.app.commands_sent());
+            c.engine().send(Command::ForgetTrip { city });
+            ok()
+        },
+        |c| {
+            let note = c.note.borrow().clone();
+            let parts: Vec<&str> = note.split('|').collect();
+            let sent: u32 = parts[2].parse().unwrap_or(0);
+            expect(c.snap().trips.iter().all(|t| t.count == 0), "the trips are still there")?;
+            for i in 0..c.snap().trips.len() as i32 {
+                expect(
+                    c.app.read(2, "confirm-open", i) == "0" || c.app.read(2, "ask", 0).is_empty(),
+                    "a question is open",
+                )?;
+            }
+            c.render();
+            expect(c.app.commands_sent() == sent, "the app sent a command")
+        },
+        None,
+    ));
+    // The trip is recorded again, for the steps that follow.
+    v.push(trip_exists());
 }

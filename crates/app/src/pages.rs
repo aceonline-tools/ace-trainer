@@ -69,6 +69,7 @@ pub fn routes_view(snap: &Snapshot) -> RoutesView {
     RoutesView {
         locked: locked(snap) && !recording,
         why: if recording { "" } else { why }.into(),
+        chosen_id: chosen.map_or("", |r| r.id.as_str()).into(),
         recording,
         status: status.into(),
         record_text: text.into(),
@@ -140,6 +141,7 @@ pub fn trip_rows(snap: &Snapshot) -> Vec<TripRow> {
     snap.trips
         .iter()
         .map(|t| TripRow {
+            city: t.city as i32,
             name: s::city_name(t.city).into(),
             status: if t.count == 0 {
                 s::NO_TRIP.to_owned()
@@ -151,11 +153,6 @@ pub fn trip_rows(snap: &Snapshot) -> Vec<TripRow> {
             ask: s::forget_trip_ask(t.city).into(),
         })
         .collect()
-}
-
-/// The city of a row of the trips page.
-pub fn city_of_row(snap: &Snapshot, i: i32) -> Option<u32> {
-    usize::try_from(i).ok().and_then(|i| snap.trips.get(i)).map(|t| t.city)
 }
 
 // ---- Camera ----
@@ -404,23 +401,18 @@ pub fn log_rows(snap: &Snapshot) -> Vec<LogRow> {
 
 // ---- The report to copy ----
 
-/// A log line without what must not leave the PC: route names (they sit between « and ») and the character ID.
-fn scrub(line: &str, id: u64) -> String {
-    let mut out = String::new();
-    let mut inside = false;
-    for c in line.chars() {
-        match c {
-            '«' if !inside => {
-                inside = true;
-                out.push_str("«…");
-            }
-            '»' if inside => {
-                inside = false;
-                out.push('»');
-            }
-            _ if inside => {}
-            _ => out.push(c),
-        }
+/// A log line without what must not leave the PC: route names, file names and paths, and the character ID.
+/// `names` are the route names of the snapshot.
+fn scrub(line: &str, id: u64, names: &[&str]) -> String {
+    let mut out = hide_quoted(line);
+    out = hide_paths(&out);
+    out = hide_json(&out);
+    // Longest first, so a name that holds another one is hidden whole. Short names (under 3 letters) would
+    // damage ordinary words.
+    let mut names: Vec<&str> = names.iter().copied().filter(|n| n.chars().count() >= 3).collect();
+    names.sort_by_key(|n| std::cmp::Reverse(n.chars().count()));
+    for name in names {
+        out = out.replace(name, "…");
     }
     if id != 0 {
         out = out.replace(&id.to_string(), "…");
@@ -428,9 +420,61 @@ fn scrub(line: &str, id: u64) -> String {
     out
 }
 
+/// Everything from the first « to the last » goes (a name may hold » itself); with no » it goes to the end.
+fn hide_quoted(line: &str) -> String {
+    let Some(start) = line.find('«') else {
+        return line.to_owned();
+    };
+    let after = start + '«'.len_utf8();
+    match line.rfind('»').filter(|end| *end >= after) {
+        Some(end) => format!("{}«…{}", &line[..start], &line[end..]),
+        None => format!("{}«…", &line[..start]),
+    }
+}
+
+/// From a drive path (`C:\...`) or a word that starts with `/` to the end of the line. "12000/12000" stays.
+fn hide_paths(line: &str) -> String {
+    let mut at_word_start = true;
+    for (i, c) in line.char_indices() {
+        if at_word_start {
+            let word = line[i..].trim_start_matches(['(', '[', '{', '"', '\'']);
+            let skipped = line.len() - i - word.len();
+            let mut chars = word.chars();
+            let (first, second, third) = (chars.next(), chars.next(), chars.next());
+            let drive = first.is_some_and(|f| f.is_ascii_alphabetic())
+                && second == Some(':')
+                && matches!(third, Some('\\') | Some('/'));
+            if first == Some('/') || drive {
+                return format!("{}…", &line[..i + skipped]);
+            }
+        }
+        at_word_start = c.is_whitespace() || (at_word_start && matches!(c, '(' | '[' | '{' | '"' | '\''));
+    }
+    line.to_owned()
+}
+
+/// A word that ends in `.json` is a file name of the user's data.
+fn hide_json(line: &str) -> String {
+    let mut out = String::new();
+    for piece in line.split_inclusive(char::is_whitespace) {
+        let word = piece.trim_end();
+        let space = &piece[word.len()..];
+        let core = word.trim_end_matches([',', ';', ':', '.', ')', ']', '"', '\'']);
+        if core.to_ascii_lowercase().ends_with(".json") {
+            out.push('…');
+            out.push_str(&word[core.len()..]);
+        } else {
+            out.push_str(word);
+        }
+        out.push_str(space);
+    }
+    out
+}
+
 /// Log and report lines for "Copy report": what shows why a flight went wrong. No name, ID or path.
 pub fn report_text(snap: &Snapshot) -> String {
     let id = snap.settings.id;
+    let names: Vec<&str> = snap.routes.iter().map(|r| r.name.as_str()).collect();
     let mut lines = vec![s::version()];
     lines.push(match &snap.link {
         Link::Connected => format!("{}: {}", s::REPORT_GAME, s::CONNECTED),
@@ -455,9 +499,9 @@ pub fn report_text(snap: &Snapshot) -> String {
     lines.extend(
         snap.log
             .iter()
-            .map(|l| format!("{:7.1} s  {}", l.at_secs, scrub(&l.text, id))),
+            .map(|l| format!("{:7.1} s  {}", l.at_secs, scrub(&l.text, id, &names))),
     );
-    lines.extend(snap.report.iter().map(|l| scrub(l, id)));
+    lines.extend(snap.report.iter().map(|l| scrub(l, id, &names)));
     lines.join("\n")
 }
 
@@ -593,13 +637,48 @@ mod tests {
     }
 
     #[test]
+    fn report_hides_names_files_paths_and_the_id() {
+        // A name may hold » itself: all from the first « to the last » goes.
+        assert_eq!(scrub("Đổi tên thành «a»b» xong", 0, &[]), "Đổi tên thành «…» xong");
+        assert_eq!(scrub("Xóa «chưa đóng", 0, &[]), "Xóa «…");
+        // Known names of 3 letters or more, longest first; shorter ones stay.
+        let names = ["Về bãi", "Về bãi huấn luyện", "ab"];
+        assert_eq!(scrub("Chọn Về bãi huấn luyện, ab xong", 0, &names), "Chọn …, ab xong");
+        // File names and paths; numbers with a slash stay.
+        let bad = format!("Không đọc được 2 tệp đường bay: {}", "route-1.json, route-2.json");
+        assert_eq!(scrub(&bad, 0, &[]), "Không đọc được 2 tệp đường bay: …, …");
+        assert_eq!(
+            scrub("Không lưu được dữ liệu: C:\\Users\\a\\x.txt đầy", 0, &[]),
+            "Không lưu được dữ liệu: …"
+        );
+        assert_eq!(scrub("Không lưu được (/tmp/a b/c) đầy", 0, &[]), "Không lưu được (…");
+        assert_eq!(scrub("HP 12000/12000, thẻ 1/3", 0, &[]), "HP 12000/12000, thẻ 1/3");
+        assert_eq!(scrub("Mã 48210377 sai", 48210377, &[]), "Mã … sai");
+    }
+
+    #[test]
+    fn report_uses_the_snapshot_names_in_log_and_report_lines() {
+        use acetrainer_core::LogLine;
+        let mut snap = snap();
+        snap.log = vec![LogLine {
+            at_secs: 1.0,
+            text: "Bắt đầu bay Vòng quanh đảo".into(),
+        }]
+        .into();
+        snap.report = vec!["Đường bay: Vòng quanh đảo, 12 điểm".to_owned()].into();
+        let text = report_text(&snap);
+        assert!(!text.contains("Vòng quanh đảo") && !text.contains(".json"), "{text}");
+        assert!(text.contains("Bắt đầu bay …") && text.contains("Đường bay: …, 12 điểm"));
+    }
+
+    #[test]
     fn trips_list_both_cities() {
         let rows = trip_rows(&snap());
         assert_eq!(rows.len(), 2);
+        // A row names its city: a question opened for a city follows the city, not the row.
+        assert_eq!((rows[0].city, rows[1].city), (1051, 1052));
         assert!(rows[0].has && rows[0].status == "Đã ghi 2 chuyến");
         assert!(!rows[1].has && rows[1].status == s::NO_TRIP);
-        assert_eq!(city_of_row(&snap(), 1), Some(1052));
-        assert_eq!(city_of_row(&snap(), 5), None);
     }
 
     #[test]

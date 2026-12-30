@@ -9,6 +9,7 @@ export component TripsPage inherits Rectangle {
     in property <TripsView> v;
     in property <[TripRow]> rows;
     callback record();
+    /// The city, not the row: the list may change under an open question.
     callback forget(int);
     out property <bool> scrolls: shell.scrolls;
     /// The room the page has (the window's width without the side bar).
@@ -25,7 +26,13 @@ export component TripsPage inherits Rectangle {
 
     property <bool> locked-now: v.locked;
     changed locked-now => { root.confirming = -1; }
-    changed rows => { root.confirming = -1; }
+    // The question is for a city. It is over when that city has nothing left to forget (or is gone), so it does not come
+    // back later when a trip is recorded again. (The page has room for three cities.)
+    property <bool> asked-alive:
+        (root.rows.length > 0 && root.rows[0].city == root.confirming && root.rows[0].has) ||
+        (root.rows.length > 1 && root.rows[1].city == root.confirming && root.rows[1].has) ||
+        (root.rows.length > 2 && root.rows[2].city == root.confirming && root.rows[2].has);
+    changed asked-alive => { if (!root.asked-alive) { root.confirming = -1; } }
 
     public pure function where(id: string, i: int) -> Pt {
         id == "record" ? rec-btn.mid :
@@ -43,7 +50,7 @@ export component TripsPage inherits Rectangle {
         id == "record-button" ? rec-btn.text :
         id == "record-enabled" ? (rec-btn.enabled ? "1" : "0") :
         id == "forget-enabled" ? (r-forget-on[i] ? "1" : "0") :
-        id == "confirm-open" ? (root.confirming == i ? "1" : "0") :
+        id == "confirm-open" ? (root.rows.length > i && root.confirming == root.rows[i].city ? "1" : "0") :
         id == "ask" ? r-ask :
         id == "count" ? (root.rows.length > i ? root.rows[i].status : "") :
         ""
@@ -154,7 +161,7 @@ export component TripsPage inherits Rectangle {
                         fg-btn := PageButton {
                             text: root.t.forget-trip;
                             enabled: root.active && !root.v.locked && r.has;
-                            clicked => { root.confirming = i; }
+                            clicked => { root.confirming = r.city; }
                             init => { root.p-forget[i] = self.mid; root.r-forget-on[i] = self.enabled; }
                             changed mid => { root.p-forget[i] = self.mid; }
                             changed enabled => { root.r-forget-on[i] = self.enabled; }
@@ -162,7 +169,7 @@ export component TripsPage inherits Rectangle {
                     }
                 }
                 // The question goes away when there is nothing to forget any more, or a trip is being recorded.
-                if root.confirming == i && r.has && !root.v.recording: VerticalLayout {
+                if root.confirming == r.city && r.has && !root.v.recording: VerticalLayout {
                     spacing: Theme.s2;
                     Text {
                         text: r.ask;
@@ -186,7 +193,7 @@ export component TripsPage inherits Rectangle {
                             text: root.t.delete;
                             kind: ButtonKind.danger;
                             enabled: root.active && !root.v.locked;
-                            clicked => { root.confirming = -1; root.forget(i); }
+                            clicked => { root.confirming = -1; root.forget(r.city); }
                             init => { root.p-yes[i] = self.mid; }
                             changed mid => { root.p-yes[i] = self.mid; }
                         }

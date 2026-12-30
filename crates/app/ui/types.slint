@@ -120,7 +120,7 @@ export struct Shown {
 // ---- Pages ----
 
 export struct RouteRow { name: string, metres: string, chosen: bool }
-export struct TripRow { name: string, status: string, has: bool, ask: string }
+export struct TripRow { city: int, name: string, status: string, has: bool, ask: string }
 /// One camera value: its words, on/off, the slider position (0 to 1) and the number as text.
 export struct CamRow { name: string, unit: string, hint: string, on: bool, pos: float, text: string }
 export struct LogRow { time: string, text: string }
@@ -131,6 +131,8 @@ export struct RoutesView {
     /// Choose, rename and delete are refused now, and `why` says so.
     locked: bool,
     why: string,
+    /// The file name of the chosen route (the dialogs act on this one only).
+    chosen-id: string,
     recording: bool,
     status: string,
     record-text: string,

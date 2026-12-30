@@ -44,10 +44,10 @@ impl App {
         w.on_go_step(cb!(self, |app, step| app.go_step(step)));
 
         w.on_route_record(cb!(self, |app| app.route_record()));
-        w.on_route_rename(cb!(self, |app, name| app.route_rename(&name)));
-        w.on_route_delete(cb!(self, |app| app.route_delete()));
+        w.on_route_rename(cb!(self, |app, id, name| app.route_rename(&id, &name)));
+        w.on_route_delete(cb!(self, |app, id| app.route_delete(&id)));
         w.on_trip_record(cb!(self, |app| app.trip_record()));
-        w.on_trip_forget(cb!(self, |app, row| app.trip_forget(row)));
+        w.on_trip_forget(cb!(self, |app, city| app.trip_forget(city)));
         w.on_cam_toggle(cb!(self, |app, row, on| app.cam_toggle(row, on)));
         w.on_cam_slide(cb!(self, |app, row, pos| app.cam_slide(row, pos)));
         w.on_cam_release(cb!(self, |app, row| app.cam_release(row)));
@@ -160,22 +160,23 @@ impl App {
         }
     }
 
-    fn chosen_id(&self) -> Option<String> {
-        self.0.last.borrow().settings.route.clone()
+    /// The dialogs name the route they were opened for; a route that is gone gets nothing.
+    fn route_exists(&self, id: &str) -> bool {
+        self.0.last.borrow().routes.iter().any(|r| r.id == id)
     }
 
-    fn route_rename(&self, name: &str) {
-        if let (Some(id), true) = (self.chosen_id(), pages::check_name(name, false).is_empty()) {
+    fn route_rename(&self, id: &str, name: &str) {
+        if self.route_exists(id) && pages::check_name(name, false).is_empty() {
             self.send(Command::RenameRoute {
-                id,
+                id: id.to_owned(),
                 name: name.trim().to_owned(),
             });
         }
     }
 
-    fn route_delete(&self) {
-        if let Some(id) = self.chosen_id() {
-            self.send(Command::DeleteRoute { id });
+    fn route_delete(&self, id: &str) {
+        if self.route_exists(id) {
+            self.send(Command::DeleteRoute { id: id.to_owned() });
         }
     }
 
@@ -190,10 +191,13 @@ impl App {
         }
     }
 
-    fn trip_forget(&self, row: i32) {
-        let city = pages::city_of_row(&self.0.last.borrow(), row);
-        if let Some(city) = city {
-            self.send(Command::ForgetTrip { city });
+    /// The question names the city it was opened for, not a row.
+    fn trip_forget(&self, city: i32) {
+        let city = u32::try_from(city).ok();
+        if city.is_some_and(|c| self.0.last.borrow().trips.iter().any(|t| t.city == c && t.count > 0)) {
+            self.send(Command::ForgetTrip {
+                city: city.unwrap_or_default(),
+            });
         }
     }
 

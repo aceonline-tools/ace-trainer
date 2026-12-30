@@ -35,8 +35,8 @@ export component MainWindow inherits Window {
     in property <MapGeom> map;
     in property <Ship2d> ship2d;
     callback route-record();
-    callback route-rename(string);
-    callback route-delete();
+    callback route-rename(string, string);
+    callback route-delete(string);
     pure callback check-name(string, bool) -> string;
     in property <TripsView> trips-view;
     in property <[TripRow]> trip-rows;
@@ -80,10 +80,9 @@ export component MainWindow inherits Window {
         page == 1 ? routes.where(id, i) : page == 2 ? trips.where(id, i) : page == 3 ? camera.where(id, i) : page == 4 ? settings.where(id, i) : { x: -1px, y: -1px }
     }
     public pure function read(page: int, id: string, i: int) -> string {
-        page == 1 ? routes.read(id) : page == 2 ? trips.read(id, i) : page == 3 ? camera.read(id, i) : page == 4 ? settings.read(id) : ""
+        page == 1 ? routes.read(id, i) : page == 2 ? trips.read(id, i) : page == 3 ? camera.read(id, i) : page == 4 ? settings.read(id) : ""
     }
     public function copy-text(text: string) { settings.copy-text(text); }
-    public function paste-text() -> string { return settings.paste-text(); }
     public function focus-id() { settings.focus-id(); }
     changed page => { root.page-changed(root.page); }
     public pure function nav-center(i: int) -> Pt {
@@ -171,8 +170,8 @@ export component MainWindow inherits Window {
                 record => { root.route-record(); }
                 refocus => { keys.focus(); }
                 choose(i) => { root.choose-route(i); }
-                rename(n) => { root.route-rename(n); }
-                delete => { root.route-delete(); }
+                rename(id, n) => { root.route-rename(id, n); }
+                delete(id) => { root.route-delete(id); }
                 check-name(s, empty-ok) => { root.check-name(s, empty-ok) }
             }
             trips := TripsPage {
@@ -183,7 +182,7 @@ export component MainWindow inherits Window {
                 v: root.trips-view;
                 rows: root.trip-rows;
                 record => { root.trip-record(); }
-                forget(i) => { root.trip-forget(i); }
+                forget(city) => { root.trip-forget(city); }
             }
             camera := CameraPage {
                 visible: root.page == 3;

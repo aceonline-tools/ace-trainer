@@ -81,6 +81,7 @@ measurement on a Windows machine (Task Manager / `Get-Process`, a few minutes, s
 | It compiles for Windows | `scripts/windows.sh` finishes with no errors or warnings. |
 | The UI looks and works | `scripts/demo.sh --tour shots`, then **open the PNGs and look at them**: text cut off, accents, contrast, button states. Passing tests do not show this. |
 | No redraw or work while idle | A test that counts snapshots / sink calls (see `Publisher`), plus reading the code for timers. |
+| "Sao chép báo cáo" with the real clipboard | By hand only: click it, paste into a text editor. The tour never touches the system clipboard (it uses a stand-in and stops without it). |
 | Python behaviour is kept | The same case as in the named Python test, in a Rust test. |
 
 Only a Windows machine can prove: that the `.exe` runs, the software renderer and fonts (Segoe UI) with Vietnamese

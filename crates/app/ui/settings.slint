@@ -129,11 +129,10 @@ export component SettingsPage inherits Rectangle {
     property <string> r-id-error;
     property <string> r-limit-error;
     property <string> r-banner;
-    property <string> pasted;
     property <bool> required-done: root.steps.length == 3 && root.steps[0].state == 0 && root.steps[1].state == 0;
     property <[Pt]> p-go: [{ x: -1px, y: -1px }, { x: -1px, y: -1px }, { x: -1px, y: -1px }];
 
-    /// Copy `text` to the clipboard, with a text field that is never shown (a Slint text field can copy and paste
+    /// Copy `text` to the clipboard, with a text field that is never shown (a Slint text field can copy
     /// without any other library).
     public function copy-text(text: string) {
         clip.text = text;
@@ -141,14 +140,6 @@ export component SettingsPage inherits Rectangle {
         clip.copy();
         // The long text must not stay in the field: it would make the page wider than the window.
         clip.text = "";
-    }
-    /// What the clipboard holds now (the tour uses it).
-    public function paste-text() -> string {
-        clip.text = "";
-        clip.paste();
-        pasted = clip.text;
-        clip.text = "";
-        return pasted;
     }
     public function focus-id() {
         shell.scroll-to(id-field.absolute-position.y - shell.absolute-position.y + shell.scroll-y - Theme.s5 * 3);

@@ -51,8 +51,6 @@ pub struct Ctx {
     out: PathBuf,
     /// The folder of the engine's files.
     data: PathBuf,
-    /// What the clipboard held before the tour changed it (text only), put back at the end.
-    clip: RefCell<Option<String>>,
     /// A note one step leaves for the next.
     note: RefCell<String>,
 }
@@ -1288,6 +1286,8 @@ struct Runner {
 /// Starts the tour on a timer (the tour is the one place with a timer: it runs only for the tour). The returned timer
 /// must be kept alive.
 pub fn start(app: App, engine: Live, bar: DemoBar, out: PathBuf, data: PathBuf, failed: Rc<Cell<bool>>) -> Timer {
+    // The tour never touches the system clipboard: the app's copy goes to a held text, put in before the first step.
+    app.use_fake_clipboard();
     std::fs::create_dir_all(&out).expect("cannot create the folder for the pictures");
     // Old pictures would hide a step that no longer saves one.
     for entry in std::fs::read_dir(&out).expect("cannot read the folder").flatten() {
@@ -1304,7 +1304,6 @@ pub fn start(app: App, engine: Live, bar: DemoBar, out: PathBuf, data: PathBuf, 
             bar,
             out,
             data,
-            clip: RefCell::default(),
             note: RefCell::default(),
         },
         steps: steps.into(),
@@ -1329,6 +1328,11 @@ fn tick(runner: &Rc<RefCell<Runner>>) {
     }
     if now - r.began > TOTAL {
         println!("FAIL  the tour took longer than {TOTAL:?}");
+        return finish(&mut r, true);
+    }
+    // A tour never reaches the system clipboard: without the stand-in it stops.
+    if !r.ctx.app.clipboard_is_fake() {
+        println!("FAIL  the clipboard stand-in is not in; the tour stops (it must not touch the system clipboard)");
         return finish(&mut r, true);
     }
     let Some(step) = r.steps.front() else {
@@ -1412,8 +1416,6 @@ fn fail(r: &mut Runner, number: usize, why: &str) {
 }
 
 fn finish(r: &mut Runner, failed: bool) {
-    // Whatever a step did, the user's clipboard text is put back.
-    flow::restore_clipboard(&r.ctx);
     println!(
         "tour: {} steps, {} failed, {:.1} s",
         r.number,

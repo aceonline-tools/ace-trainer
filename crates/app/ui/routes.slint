@@ -173,8 +173,8 @@ export component RoutesPage inherits Rectangle {
     /// A field that had the keyboard is gone: the window takes the keys back (hotkeys).
     callback refocus();
     callback choose(int);
-    callback rename(string);
-    callback delete();
+    callback rename(string, string);
+    callback delete(string);
     pure callback check-name(string, bool) -> string;
     /// What is typed in the name field (the F8 key saves with it).
     out property <string> typed-name: name-text;
@@ -202,8 +202,13 @@ export component RoutesPage inherits Rectangle {
     property <string> r-ask;
     property <string> r-banner;
     property <bool> r-delete-on;
+    property <bool> r-rename-on;
+    /// Whether the first four rows take clicks (they share one expression).
+    property <[bool]> r-row-on: [false, false, false, false];
 
-    property <string> chosen-now: v.chosen-name;
+    /// The route a rename or delete dialog was opened for. They act on this one, and close when the chosen one changes.
+    property <string> dialog-id;
+    property <string> chosen-now: v.chosen-id;
     property <bool> locked-now: v.locked;
     property <bool> recording-now: v.recording;
     changed chosen-now => { root.renaming = false; root.confirming = false; }
@@ -225,7 +230,7 @@ export component RoutesPage inherits Rectangle {
         id == "confirm-no" ? p-no :
         { x: -1px, y: -1px }
     }
-    public pure function read(id: string) -> string {
+    public pure function read(id: string, i: int) -> string {
         id == "status" ? status-text.text :
         id == "hint" ? hint-text.text :
         id == "locked" ? (root.v.locked ? "1" : "0") :
@@ -237,6 +242,8 @@ export component RoutesPage inherits Rectangle {
         id == "overflow" ? root.overflow :
         id == "record-button" ? rec-btn.text :
         id == "record-enabled" ? (rec-btn.enabled ? "1" : "0") :
+        id == "rename-enabled" ? (r-rename-on ? "1" : "0") :
+        id == "row-enabled" ? (r-row-on[i] ? "1" : "0") :
         id == "delete-enabled" ? (r-delete-on ? "1" : "0") :
         id == "rename-open" ? (root.renaming ? "1" : "0") :
         id == "confirm-open" ? (root.confirming ? "1" : "0") :
@@ -386,7 +393,8 @@ export component RoutesPage inherits Rectangle {
                             enabled: root.active && !root.v.locked;
                             clicked => { root.choose(i); }
                             changed mid => { if (i == 0) { root.p-row0 = self.mid; } }
-                            init => { if (i == 0) { root.p-row0 = self.mid; } }
+                            changed enabled => { if (i < 4) { root.r-row-on[i] = self.enabled; } }
+                            init => { if (i == 0) { root.p-row0 = self.mid; } if (i < 4) { root.r-row-on[i] = self.enabled; } }
                         }
                     }
                 }
@@ -409,7 +417,7 @@ export component RoutesPage inherits Rectangle {
                             commit-on-leave: false;
                             enabled: root.active && !root.v.locked;
                             check(s) => { root.check-name(s, false) }
-                            commit(s) => { root.rename(s); root.renaming = false; }
+                            commit(s) => { root.rename(root.dialog-id, s); root.renaming = false; }
                             cancel => { root.renaming = false; }
                             init => { root.p-rename-field = self.mid; self.focus-field(); self.select-all(); }
                             changed mid => { root.p-rename-field = self.mid; }
@@ -468,15 +476,16 @@ export component RoutesPage inherits Rectangle {
                         PageButton {
                             text: root.t.rename;
                             enabled: root.active && !root.v.locked;
-                            clicked => { root.renaming = true; }
-                            init => { root.p-rename = self.mid; }
+                            clicked => { root.dialog-id = root.v.chosen-id; root.renaming = true; }
+                            init => { root.p-rename = self.mid; root.r-rename-on = self.enabled; }
                             changed mid => { root.p-rename = self.mid; }
+                            changed enabled => { root.r-rename-on = self.enabled; }
                         }
                         PageButton {
                             text: root.t.delete;
                             kind: ButtonKind.danger;
                             enabled: root.active && !root.v.locked;
-                            clicked => { root.confirming = true; }
+                            clicked => { root.dialog-id = root.v.chosen-id; root.confirming = true; }
                             init => { root.p-delete = self.mid; root.r-delete-on = self.enabled; }
                             changed mid => { root.p-delete = self.mid; }
                             changed enabled => { root.r-delete-on = self.enabled; }
@@ -506,7 +515,7 @@ export component RoutesPage inherits Rectangle {
                                 text: root.t.delete;
                                 kind: ButtonKind.danger;
                                 enabled: root.active && !root.v.locked;
-                                clicked => { root.confirming = false; root.delete(); }
+                                clicked => { root.confirming = false; root.delete(root.dialog-id); }
                                 init => { root.p-yes = self.mid; }
                                 changed mid => { root.p-yes = self.mid; }
                             }

@@ -128,6 +128,8 @@ struct Inner {
     copied: Cell<bool>,
     copied_timer: Timer,
     last_missiles: RefCell<Vec<acetrainer_core::Missile>>,
+    /// The tour's stand-in for the system clipboard (so a tour does not touch the user's). `None`: the real one.
+    fake_clip: RefCell<Option<String>>,
     /// Where the window that was closed stood, so the next one opens there.
     position: Cell<Option<PhysicalPosition>>,
 }
@@ -166,6 +168,7 @@ impl App {
             copied_timer: Timer::default(),
             last_missiles: RefCell::default(),
             position: Cell::new(None),
+            fake_clip: RefCell::new(None),
         }));
         app.open_main();
         APP.with(|slot| *slot.borrow_mut() = Some(app.clone()));
@@ -398,20 +401,28 @@ impl App {
         self.0.main.borrow().as_ref().is_some_and(|w| w.get_page_scrolls())
     }
 
-    /// Puts `text` on the clipboard, and reads the clipboard (the tour keeps and restores what the user had there).
+    /// From now on "copy" goes to a held text, not to the system clipboard. The tour does this before its first step
+    /// and never reads the system clipboard: there is no way to read it from here. The app's code path is the same.
+    pub fn use_fake_clipboard(&self) {
+        *self.0.fake_clip.borrow_mut() = Some(String::new());
+    }
+
+    pub fn clipboard_is_fake(&self) -> bool {
+        self.0.fake_clip.borrow().is_some()
+    }
+
+    /// Puts `text` on the clipboard (the system's, unless the tour's stand-in is in).
     pub fn clipboard_set(&self, text: &str) {
-        if let Some(w) = self.0.main.borrow().as_ref() {
+        if let Some(fake) = self.0.fake_clip.borrow_mut().as_mut() {
+            *fake = text.to_owned();
+        } else if let Some(w) = self.0.main.borrow().as_ref() {
             w.invoke_copy_text(text.into());
         }
     }
 
-    pub fn clipboard_get(&self) -> String {
-        self.0
-            .main
-            .borrow()
-            .as_ref()
-            .map(|w| w.invoke_paste_text().to_string())
-            .unwrap_or_default()
+    /// What the tour's stand-in holds (empty if it is not in).
+    pub fn fake_clipboard_text(&self) -> String {
+        self.0.fake_clip.borrow().clone().unwrap_or_default()
     }
 
     /// The smallest size the big window allows, in logical pixels.
