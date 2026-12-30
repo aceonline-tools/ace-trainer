@@ -37,10 +37,10 @@ component Soon inherits Rectangle {
 export component MainWindow inherits Window {
     title: "AceTrainer";
     background: Theme.bg;
-    min-width: 480px;
-    min-height: 380px;
-    preferred-width: 680px;
-    preferred-height: 470px;
+    min-width: 560px;
+    min-height: 420px;
+    preferred-width: 720px;
+    preferred-height: 520px;
 
     in property <View> view;
     in property <Labels> t;
@@ -58,6 +58,7 @@ export component MainWindow inherits Window {
     out property <Pt> select-item-0: train.select-item-0;
     out property <Pt> select-item-1: train.select-item-1;
     out property <Pt> mini-center: mini.mid;
+    out property <bool> text-cut: train.text-cut;
     out property <Pt> min-size: { x: root.min-width, y: root.min-height };
     public pure function nav-center(i: int) -> Pt {
         i == 0 ? n0.mid : i == 1 ? n1.mid : i == 2 ? n2.mid : i == 3 ? n3.mid : n4.mid
@@ -79,7 +80,7 @@ export component MainWindow inherits Window {
         }
     HorizontalLayout {
         Rectangle {
-            width: 168px;
+            width: 152px;
             background: Theme.surface;
             Rectangle {
                 x: parent.width - 1px;
@@ -98,14 +99,15 @@ export component MainWindow inherits Window {
                     horizontal-alignment: left;
                     vertical-alignment: center;
                 }
-                n0 := NavItem { text: root.t.nav-train; active: root.page == 0; clicked => { root.page = 0; } }
-                n1 := NavItem { text: root.t.nav-routes; active: root.page == 1; clicked => { root.page = 1; } }
-                n2 := NavItem { text: root.t.nav-trips; active: root.page == 2; clicked => { root.page = 2; } }
-                n3 := NavItem { text: root.t.nav-camera; active: root.page == 3; clicked => { root.page = 3; } }
-                n4 := NavItem { text: root.t.nav-settings; active: root.page == 4; clicked => { root.page = 4; } }
+                n0 := NavItem { icon: 0; text: root.t.nav-train; active: root.page == 0; clicked => { root.page = 0; } }
+                n1 := NavItem { icon: 1; text: root.t.nav-routes; active: root.page == 1; clicked => { root.page = 1; } }
+                n2 := NavItem { icon: 2; text: root.t.nav-trips; active: root.page == 2; clicked => { root.page = 2; } }
+                n3 := NavItem { icon: 3; text: root.t.nav-camera; active: root.page == 3; clicked => { root.page = 3; } }
+                n4 := NavItem { icon: 4; text: root.t.nav-settings; active: root.page == 4; clicked => { root.page = 4; } }
                 Rectangle { }
                 // T5: the About place (AboutSlint) goes in the settings page, under the log.
                 mini := Button {
+                    icon: 5;
                     text: root.t.mini;
                     clicked => { root.enter-mini(); }
                 }

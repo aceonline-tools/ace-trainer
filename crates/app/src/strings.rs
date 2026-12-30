@@ -80,12 +80,11 @@ pub fn detail(phase: &Phase, training: bool, route: Option<&str>, can_start: boo
     match phase {
         Phase::Idle if training => "Huấn luyện đang bật, chưa có việc để làm".into(),
         Phase::Idle if can_start => "Sẵn sàng bay về điểm huấn luyện".into(),
-        Phase::Idle | Phase::Stopped { .. } => String::new(),
+        Phase::Idle | Phase::Arrived | Phase::Stopped { .. } => String::new(),
         Phase::WaitingForGame => "Hãy đưa cửa sổ trò chơi lên trước".into(),
         Phase::RecordingRoute { points, metres } => format!("Hãy bay bằng tay: {points} điểm, {metres:.0} m"),
         Phase::RecordingTrip => "Hãy đi bằng tay đến nhân vật hướng dẫn".into(),
         Phase::Flying { .. } => route.map_or_else(String::new, |r| format!("Theo đường «{r}»")),
-        Phase::Arrived => "Đã đến điểm huấn luyện".into(),
         Phase::Respawning => "Sẽ tự bay lại sau khi hồi sinh".into(),
         Phase::CityTrip { step, card } => {
             let step = match step {
@@ -114,11 +113,15 @@ pub fn cards_value(n: u32) -> String {
 }
 
 pub fn returns_value(used: u32, limit: u32) -> String {
-    format!("{used}/{limit}")
+    format!("{used}/{limit} {RETURNS_UNIT}")
 }
 
-pub fn hp_value(hp: f64, max: u32) -> String {
-    format!("{:.0}/{max}", hp.max(0.0))
+pub fn hp_value(hp: f64) -> String {
+    format!("{:.0}", hp.max(0.0))
+}
+
+pub fn hp_note(max: u32) -> String {
+    format!("tối đa {max}")
 }
 
 pub fn percent(fraction: f32) -> String {
@@ -135,6 +138,11 @@ pub fn missile(direction: &str, away_m: f64, seconds: Option<f64>) -> String {
         .chain(chars)
         .collect();
     match seconds {
+        // One decimal under 10 s, so two missiles that are 1 s apart can be told apart (comma, as in Vietnamese).
+        Some(s) if s < 10.0 => format!(
+            "{direction} · {away_m:.0} m · {} giây",
+            format!("{s:.1}").replace('.', ",")
+        ),
         Some(s) => format!("{direction} · {away_m:.0} m · {s:.0} giây"),
         None => format!("{direction} · {away_m:.0} m · chưa nhắm tới"),
     }

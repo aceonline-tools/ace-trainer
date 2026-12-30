@@ -21,9 +21,69 @@ component Ring inherits Rectangle {
     visible: root.shown;
 }
 
+
+/// Small line icons, all drawn with Path in a 24 x 24 box with one stroke weight.
+/// 0 train (plane), 1 routes, 2 city, 3 view (eye), 4 settings (sliders), 5 shrink, 6 expand.
+export component Icon inherits Rectangle {
+    in property <int> kind;
+    in property <color> tint: Theme.text-dim;
+    width: 18px;
+    height: 18px;
+    property <length> w: 1.75px;
+    if root.kind == 0: Path {
+        width: parent.width; height: parent.height; viewbox-width: 24; viewbox-height: 24;
+        stroke: root.tint; stroke-width: root.w; stroke-line-join: round; stroke-line-cap: round;
+        MoveTo { x: 3; y: 11; } LineTo { x: 21; y: 3; } LineTo { x: 14; y: 21; } LineTo { x: 11; y: 13; } Close { }
+        MoveTo { x: 21; y: 3; } LineTo { x: 11; y: 13; }
+    }
+    if root.kind == 1: Path {
+        width: parent.width; height: parent.height; viewbox-width: 24; viewbox-height: 24;
+        stroke: root.tint; stroke-width: root.w; stroke-line-join: round; stroke-line-cap: round;
+        MoveTo { x: 6; y: 16; } CubicTo { control-1-x: 6; control-1-y: 6; control-2-x: 18; control-2-y: 16; x: 18; y: 8; }
+        MoveTo { x: 8; y: 19; } ArcTo { radius-x: 2; radius-y: 2; x: 4; y: 19; sweep: true; } ArcTo { radius-x: 2; radius-y: 2; x: 8; y: 19; sweep: true; }
+        MoveTo { x: 20; y: 5; } ArcTo { radius-x: 2; radius-y: 2; x: 16; y: 5; sweep: true; } ArcTo { radius-x: 2; radius-y: 2; x: 20; y: 5; sweep: true; }
+    }
+    if root.kind == 2: Path {
+        width: parent.width; height: parent.height; viewbox-width: 24; viewbox-height: 24;
+        stroke: root.tint; stroke-width: root.w; stroke-line-join: round; stroke-line-cap: round;
+        MoveTo { x: 4; y: 21; } LineTo { x: 4; y: 8; } LineTo { x: 12; y: 3; } LineTo { x: 20; y: 8; } LineTo { x: 20; y: 21; } Close { }
+        MoveTo { x: 10; y: 21; } LineTo { x: 10; y: 14; } LineTo { x: 14; y: 14; } LineTo { x: 14; y: 21; }
+    }
+    if root.kind == 3: Path {
+        width: parent.width; height: parent.height; viewbox-width: 24; viewbox-height: 24;
+        stroke: root.tint; stroke-width: root.w; stroke-line-join: round; stroke-line-cap: round;
+        MoveTo { x: 2; y: 12; } CubicTo { control-1-x: 6; control-1-y: 5; control-2-x: 18; control-2-y: 5; x: 22; y: 12; }
+        CubicTo { control-1-x: 18; control-1-y: 19; control-2-x: 6; control-2-y: 19; x: 2; y: 12; }
+        MoveTo { x: 15; y: 12; } ArcTo { radius-x: 3; radius-y: 3; x: 9; y: 12; sweep: true; } ArcTo { radius-x: 3; radius-y: 3; x: 15; y: 12; sweep: true; }
+    }
+    if root.kind == 4: Path {
+        width: parent.width; height: parent.height; viewbox-width: 24; viewbox-height: 24;
+        stroke: root.tint; stroke-width: root.w; stroke-line-join: round; stroke-line-cap: round;
+        MoveTo { x: 3; y: 7; } LineTo { x: 6; y: 7; }
+        MoveTo { x: 12; y: 7; } LineTo { x: 21; y: 7; }
+        MoveTo { x: 12; y: 7; } ArcTo { radius-x: 3; radius-y: 3; x: 6; y: 7; sweep: true; } ArcTo { radius-x: 3; radius-y: 3; x: 12; y: 7; sweep: true; }
+        MoveTo { x: 3; y: 17; } LineTo { x: 12; y: 17; }
+        MoveTo { x: 18; y: 17; } LineTo { x: 21; y: 17; }
+        MoveTo { x: 18; y: 17; } ArcTo { radius-x: 3; radius-y: 3; x: 12; y: 17; sweep: true; } ArcTo { radius-x: 3; radius-y: 3; x: 18; y: 17; sweep: true; }
+    }
+    if root.kind == 5: Path {
+        width: parent.width; height: parent.height; viewbox-width: 24; viewbox-height: 24;
+        stroke: root.tint; stroke-width: root.w; stroke-line-join: round; stroke-line-cap: round;
+        MoveTo { x: 4; y: 14; } LineTo { x: 10; y: 14; } LineTo { x: 10; y: 20; }
+        MoveTo { x: 20; y: 10; } LineTo { x: 14; y: 10; } LineTo { x: 14; y: 4; }
+    }
+    if root.kind == 6: Path {
+        width: parent.width; height: parent.height; viewbox-width: 24; viewbox-height: 24;
+        stroke: root.tint; stroke-width: root.w; stroke-line-join: round; stroke-line-cap: round;
+        MoveTo { x: 14; y: 4; } LineTo { x: 20; y: 4; } LineTo { x: 20; y: 10; }
+        MoveTo { x: 10; y: 20; } LineTo { x: 4; y: 20; } LineTo { x: 4; y: 14; }
+    }
+}
+
 export component Button inherits Rectangle {
     in property <string> text;
     in property <string> hotkey;
+    in property <int> icon: -1;
     in property <ButtonKind> kind: ButtonKind.secondary;
     in property <bool> enabled: true;
     callback clicked();
@@ -39,7 +99,7 @@ export component Button inherits Rectangle {
     border-radius: Theme.radius;
     border-width: 1px;
     border-color: !root.enabled ? Theme.border : root.kind == ButtonKind.danger ? Theme.danger : root.kind == ButtonKind.primary ? root.base : Theme.border;
-    background: !root.enabled ? root.base : touch.pressed ? root.base.darker(0.25) : touch.has-hover ? root.base.brighter(0.15) : root.base;
+    background: !root.enabled ? root.base : root.kind == ButtonKind.danger ? (touch.pressed ? #f2747455 : touch.has-hover ? #f274743d : root.base) : touch.pressed ? root.base.darker(0.25) : touch.has-hover ? root.base.brighter(0.15) : root.base;
     opacity: root.enabled ? 1 : 0.85;
     animate background { duration: Theme.quick; }
 
@@ -48,6 +108,11 @@ export component Button inherits Rectangle {
         spacing: Theme.s2;
         padding-left: Theme.s4;
         padding-right: Theme.s4;
+        if root.icon >= 0: Icon {
+            y: (parent.height - self.height) / 2;
+            kind: root.icon;
+            tint: root.fg;
+        }
         Text {
             text: root.text;
             color: root.fg;
@@ -89,6 +154,39 @@ export component Button inherits Rectangle {
         enabled: root.enabled;
         clicked => { root.clicked(); }
     }
+}
+
+/// A small square button with only an icon (the way back in mini mode).
+export component IconButton inherits Rectangle {
+    in property <int> icon;
+    callback clicked();
+    out property <bool> has-focus: fs.has-focus;
+    out property <Pt> mid: { x: root.absolute-position.x + root.width / 2, y: root.absolute-position.y + root.height / 2 };
+    width: Theme.control-h;
+    height: Theme.control-h;
+    border-radius: Theme.radius;
+    border-width: 1px;
+    border-color: Theme.border;
+    background: touch.pressed ? Theme.surface-2.darker(0.25) : touch.has-hover ? Theme.surface-2.brighter(0.15) : Theme.surface-2;
+    animate background { duration: Theme.quick; }
+    Icon {
+        x: (parent.width - self.width) / 2;
+        y: (parent.height - self.height) / 2;
+        kind: root.icon;
+        tint: Theme.text;
+    }
+    Ring { w: root.width; h: root.height; shown: fs.has-focus; }
+    fs := FocusScope {
+        focus-on-click: false;
+        key-pressed(e) => {
+            if (e.text == " " || e.text == Key.Return) {
+                root.clicked();
+                return accept;
+            }
+            return reject;
+        }
+    }
+    touch := TouchArea { clicked => { root.clicked(); } }
 }
 
 export component Toggle inherits Rectangle {
@@ -280,6 +378,7 @@ export component Select inherits Rectangle {
 
 export component NavItem inherits Rectangle {
     in property <string> text;
+    in property <int> icon;
     in property <bool> active;
     callback clicked();
     out property <bool> has-focus: fs.has-focus;
@@ -287,7 +386,7 @@ export component NavItem inherits Rectangle {
 
     height: Theme.control-h;
     border-radius: Theme.radius;
-    background: root.active ? Theme.surface-2 : touch.pressed ? Theme.surface-2 : touch.has-hover ? Theme.surface : transparent;
+    background: root.active ? Theme.surface-2 : touch.pressed ? Theme.surface-2.brighter(0.1) : touch.has-hover ? Theme.surface-2.with-alpha(0.6) : transparent;
     animate background { duration: Theme.quick; }
 
     Rectangle {
@@ -299,9 +398,15 @@ export component NavItem inherits Rectangle {
         background: Theme.accent;
         visible: root.active;
     }
-    Text {
+    Icon {
         x: Theme.s4;
-        width: parent.width - Theme.s4 - Theme.s2;
+        y: (parent.height - self.height) / 2;
+        kind: root.icon;
+        tint: root.active ? Theme.accent : Theme.text-dim;
+    }
+    Text {
+        x: Theme.s4 + 18px + Theme.s3;
+        width: parent.width - self.x - Theme.s2;
         text: root.text;
         color: root.active ? Theme.text : Theme.text-dim;
         font-size: Theme.fs-body;
@@ -346,7 +451,8 @@ export component Chip inherits Rectangle {
     in property <Tone> tone: Tone.neutral;
     height: 26px;
     horizontal-stretch: 0;
-    min-width: row.min-width;
+    min-width: row.preferred-width;
+    max-width: row.preferred-width;
     border-radius: 13px;
     background: Theme.tone-soft(root.tone);
     row := HorizontalLayout {
@@ -370,46 +476,40 @@ export component Chip inherits Rectangle {
     }
 }
 
-/// A figure with its label and a small note.
+/// A figure with its label and a small note. Every tile has the same three rows and the same height.
 export component Tile inherits Rectangle {
     in property <string> label;
     in property <string> value;
     in property <string> note;
     in property <Tone> tone: Tone.neutral;
-    in property <float> bar: -1;
-    /// A smaller figure, for what the player does not need to read all the time.
-    in property <bool> compact;
     background: Theme.surface;
     border-radius: Theme.radius-card;
     border-width: 1px;
     border-color: Theme.border;
-    preferred-width: 110px;
+    preferred-width: 100px;
     horizontal-stretch: 1;
     min-height: col.min-height;
+    /// A text of the tile does not fit and is shown with "..." (the tour fails on it).
+    out property <bool> cut: lt.preferred-width > lt.width + 0.5px || vt.preferred-width > vt.width + 0.5px || nt.preferred-width > nt.width + 0.5px;
     col := VerticalLayout {
         padding: Theme.s3;
         spacing: Theme.s1;
         alignment: start;
-        Text {
+        lt := Text {
             text: root.label;
             color: Theme.text-dim;
             font-size: Theme.fs-caption;
             overflow: elide;
         }
-        Text {
+        vt := Text {
             text: root.value;
             color: Theme.tone-color(root.tone, Theme.text);
-            font-size: root.compact ? Theme.fs-body : Theme.fs-title;
+            font-size: Theme.fs-title;
             font-weight: 700;
             overflow: elide;
         }
-        if root.bar >= 0: Progress {
-            value: root.bar;
-            tone: root.tone;
-            height: 4px;
-        }
-        if root.note != "": Text {
-            text: root.note;
+        nt := Text {
+            text: root.note == "" ? " " : root.note;
             color: Theme.text-dim;
             font-size: Theme.fs-caption;
             overflow: elide;

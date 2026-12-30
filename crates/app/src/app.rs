@@ -131,6 +131,14 @@ impl App {
         f(mini.expect("a window is open").window())
     }
 
+    /// Some text of the live window is cut with "..." (headline, figures).
+    pub fn text_cut(&self) -> bool {
+        if let Some(w) = self.0.main.borrow().as_ref() {
+            return w.get_text_cut();
+        }
+        self.0.mini.borrow().as_ref().is_some_and(|w| w.get_text_cut())
+    }
+
     /// Whether the main button has keyboard focus (the ring shows).
     pub fn main_focused(&self) -> bool {
         if let Some(w) = self.0.main.borrow().as_ref() {

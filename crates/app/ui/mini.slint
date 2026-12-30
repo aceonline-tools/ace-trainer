@@ -1,15 +1,15 @@
 // Mini mode: a small, borderless, always-on-top window that can be dragged by its top strip.
 import { Theme } from "theme.slint";
 import { Tone, Pt, View, Labels } from "types.slint";
-import { Button, Chip, Progress } from "components.slint";
+import { Button, Chip, IconButton } from "components.slint";
 
 export component MiniWindow inherits Window {
     title: "AceTrainer";
     no-frame: true;
     always-on-top: true;
     background: Theme.bg;
-    width: 300px;
-    height: 188px;
+    width: 320px;
+    height: 156px;
 
     in property <View> view;
     in property <Labels> t;
@@ -22,6 +22,8 @@ export component MiniWindow inherits Window {
     out property <Pt> expand-center: back.mid;
     out property <Pt> drag-center: { x: strip.absolute-position.x + 24px, y: strip.absolute-position.y + strip.height / 2 };
     out property <bool> main-focused: main.has-focus;
+    /// Some text is shown with "..." (the tour fails on it).
+    out property <bool> text-cut: head.preferred-width > head.width + 0.5px || ret.preferred-width > ret.width + 0.5px || crd.preferred-width > crd.width + 0.5px || note.preferred-width > note.width + 0.5px;
 
     FocusScope {
         focus-on-tab-navigation: false;
@@ -36,6 +38,14 @@ export component MiniWindow inherits Window {
         Rectangle {
             border-width: 1px;
             border-color: Theme.border;
+            // Flight progress: a thin line along the top edge, only while there is progress. It takes no room.
+            if root.view.has-progress: Rectangle {
+                x: 1px;
+                y: 1px;
+                height: 3px;
+                width: (parent.width - 2px) * min(root.view.progress, 1.0);
+                background: Theme.accent;
+            }
             VerticalLayout {
                 padding: Theme.s3;
                 spacing: Theme.s2;
@@ -51,8 +61,8 @@ export component MiniWindow inherits Window {
                     }
                     HorizontalLayout {
                         spacing: Theme.s2;
-                        Text {
-                            text: root.view.state;
+                        head := Text {
+                            text: root.view.has-progress ? root.view.state + "  " + root.view.progress-text : root.view.state;
                             color: Theme.tone-color(root.view.state-tone, Theme.text);
                             font-size: Theme.fs-body;
                             font-weight: 700;
@@ -60,44 +70,35 @@ export component MiniWindow inherits Window {
                             overflow: elide;
                             min-width: 0px;
                         }
-                        Chip {
+                        // Connected: a dot. Not connected: the words, so the colour is not the only sign.
+                        if root.view.connected: Rectangle {
+                            width: 10px;
+                            height: 10px;
                             y: (parent.height - self.height) / 2;
-                            text: root.view.link;
-                            tone: root.view.connected ? Tone.good : Tone.warn;
+                            border-radius: 5px;
+                            background: Theme.good;
                         }
-                        back := Button {
-                            text: root.t.expand;
+                        if !root.view.connected: Chip {
+                            text: root.view.link;
+                            tone: Tone.warn;
+                        }
+                        back := IconButton {
+                            icon: 6;
                             clicked => { root.expand(); }
                         }
                     }
                 }
                 HorizontalLayout {
                     spacing: Theme.s3;
-                    Progress {
-                        y: (parent.height - self.height) / 2;
-                        value: root.view.progress;
-                        active: root.view.has-progress;
-                    }
-                    Text {
-                        text: root.view.progress-text;
-                        color: Theme.text;
-                        font-size: Theme.fs-caption;
-                        font-weight: 600;
-                        horizontal-alignment: right;
-                        width: 36px;
-                    }
-                }
-                HorizontalLayout {
-                    spacing: Theme.s3;
-                    Text {
+                    ret := Text {
                         text: root.t.returns + " " + root.view.returns;
                         color: Theme.tone-color(root.view.returns-tone, Theme.text-dim);
                         font-size: Theme.fs-caption;
                         overflow: elide;
                         min-width: 0px;
                     }
-                    Text {
-                        text: root.t.cards + " " + root.view.cards;
+                    crd := Text {
+                        text: root.view.cards;
                         color: Theme.tone-color(root.view.cards-tone, Theme.text-dim);
                         font-size: Theme.fs-caption;
                         horizontal-alignment: right;
@@ -105,9 +106,9 @@ export component MiniWindow inherits Window {
                         min-width: 0px;
                     }
                 }
-                Text {
-                    text: root.view.nearest != "" ? root.view.nearest : root.view.reason != "" ? root.view.reason : root.t.no-missiles;
-                    color: root.view.nearest != "" || root.view.reason != "" ? Theme.warn : Theme.text-dim;
+                note := Text {
+                    text: root.view.nearest != "" ? root.view.nearest : root.view.error != "" ? root.view.error : root.view.reason != "" ? root.view.reason : root.t.no-missiles;
+                    color: root.view.error != "" && root.view.nearest == "" ? Theme.danger : root.view.nearest != "" || root.view.reason != "" ? Theme.warn : Theme.text-dim;
                     font-size: Theme.fs-caption;
                     font-weight: root.view.nearest != "" ? 600 : 400;
                     overflow: elide;

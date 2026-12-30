@@ -80,13 +80,14 @@ pub fn view(snapshot: &Snapshot) -> View {
     let limit = snapshot.settings.returns;
     let at_limit = snapshot.returns_used >= limit;
 
-    let (has_hp, hp, hp_frac) = match snapshot.ship {
+    let (has_hp, hp, hp_note, hp_low) = match snapshot.ship {
         Some(ship) => (
             true,
-            s::hp_value(ship.hp, ship.hp_max),
-            (ship.hp / f64::from(ship.hp_max.max(1))).clamp(0.0, 1.0) as f32,
+            s::hp_value(ship.hp),
+            s::hp_note(ship.hp_max),
+            ship.hp / f64::from(ship.hp_max.max(1)) < 0.3,
         ),
-        None => (false, s::NO_VALUE.to_string(), 1.0),
+        None => (false, s::NO_VALUE.to_string(), String::new(), false),
     };
     let nearest = snapshot
         .missiles
@@ -127,11 +128,12 @@ pub fn view(snapshot: &Snapshot) -> View {
         cards_note: cards_note.into(),
         cards_tone,
         returns: s::returns_value(snapshot.returns_used, limit).into(),
-        returns_note: if at_limit { s::RETURNS_FULL } else { s::RETURNS_UNIT }.into(),
+        returns_note: if at_limit { s::RETURNS_FULL } else { "" }.into(),
         returns_tone: if at_limit { Tone::Warn } else { Tone::Neutral },
         has_hp,
         hp: hp.into(),
-        hp_frac,
+        hp_note: hp_note.into(),
+        hp_low,
         missile_count: missile_count as i32,
         missile_more: if missile_count > crate::view::MISSILE_ROWS {
             s::more_missiles(missile_count - crate::view::MISSILE_ROWS)
@@ -202,6 +204,7 @@ mod tests {
         assert!(v.running && !v.route_enabled && v.button_enabled);
         assert_eq!((v.button.as_str(), v.hotkey.as_str()), (s::STOP, "F10"));
         assert_eq!(v.progress_text, "50%");
+        assert!(v.has_progress);
     }
 
     #[test]
@@ -228,17 +231,19 @@ mod tests {
             hp_max: 1000,
         });
         let v = view(&snap);
-        assert_eq!((v.returns.as_str(), v.returns_tone), ("3/3", Tone::Warn));
-        assert_eq!(v.hp, "250/1000");
-        assert!((v.hp_frac - 0.25).abs() < 1e-6);
+        assert_eq!((v.returns.as_str(), v.returns_tone), ("3/3 lần", Tone::Warn));
+        assert_eq!((v.hp.as_str(), v.hp_note.as_str()), ("250", "tối đa 1000"));
+        assert!(v.hp_low);
     }
 
     #[test]
     fn missile_text_starts_with_a_capital_and_counts_the_rest() {
         assert_eq!(
             s::missile("sau bên trái", 420.4, Some(2.6)),
-            "Sau bên trái · 420 m · 3 giây"
+            "Sau bên trái · 420 m · 2,6 giây"
         );
         assert!(s::missile("phía trước", 90.0, None).ends_with("chưa nhắm tới"));
+        assert!(s::missile("phía sau", 90.0, Some(12.4)).ends_with("12 giây"));
+        assert!(s::missile("phía sau", 90.0, Some(1.14)).ends_with("1,1 giây"));
     }
 }

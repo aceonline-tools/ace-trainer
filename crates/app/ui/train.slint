@@ -6,6 +6,8 @@ import { Button, Select, Chip, Progress, Tile } from "components.slint";
 export component TrainPage inherits Rectangle {
     in property <View> view;
     in property <bool> active: true;
+    /// Some text is cut (headline or a tile); see the tour.
+    out property <bool> text-cut: head.preferred-height > head.height + 1px || t0.cut || t1.cut || t2.cut;
     in property <Labels> t;
     in property <[string]> routes;
     in property <[MissileRow]> missiles;
@@ -50,34 +52,32 @@ export component TrainPage inherits Rectangle {
                         spacing: Theme.s2;
                         HorizontalLayout {
                             spacing: Theme.s3;
-                            Text {
+                            head := Text {
                                 text: root.view.state;
                                 color: Theme.tone-color(root.view.state-tone, Theme.text);
                                 font-size: Theme.fs-display;
                                 font-weight: 700;
                                 vertical-alignment: center;
-                                overflow: elide;
+                                wrap: word-wrap;
                                 min-width: 0px;
                             }
                             Chip {
                                 horizontal-stretch: 0;
-                                y: (parent.height - self.height) / 2;
                                 text: root.view.link;
                                 tone: root.view.connected ? Tone.good : Tone.warn;
                             }
                         }
-                        Text {
+                        if root.view.detail != "" || root.view.link-why != "": Text {
                             text: root.view.detail != "" ? root.view.detail : root.view.link-why;
                             color: Theme.text-dim;
                             font-size: Theme.fs-body;
                             overflow: elide;
                         }
-                        HorizontalLayout {
+                        if root.view.has-progress: HorizontalLayout {
                             spacing: Theme.s3;
                             Progress {
                                 y: (parent.height - self.height) / 2;
                                 value: root.view.progress;
-                                active: root.view.has-progress;
                             }
                             Text {
                                 text: root.view.progress-text;
@@ -85,7 +85,7 @@ export component TrainPage inherits Rectangle {
                                 font-size: Theme.fs-body;
                                 font-weight: 600;
                                 horizontal-alignment: right;
-                                width: root.view.progress-text == "" ? 0px : 44px;
+                                width: 44px;
                             }
                         }
                     }
@@ -178,24 +178,23 @@ export component TrainPage inherits Rectangle {
                 // Figures
                 HorizontalLayout {
                     spacing: Theme.s3;
-                    Tile {
+                    t0 := Tile {
                         label: root.t.cards;
                         value: root.view.cards;
                         note: root.view.cards-note;
                         tone: root.view.cards-tone;
                     }
-                    Tile {
+                    t1 := Tile {
                         label: root.t.returns;
                         value: root.view.returns;
                         note: root.view.returns-note;
                         tone: root.view.returns-tone;
                     }
-                    Tile {
-                        compact: true;
+                    t2 := Tile {
                         label: root.t.hp;
                         value: root.view.hp;
-                        bar: root.view.has-hp ? root.view.hp-frac : -1;
-                        tone: root.view.hp-frac < 0.3 && root.view.has-hp ? Tone.danger : Tone.neutral;
+                        note: root.view.hp-note;
+                        tone: root.view.hp-low ? Tone.danger : Tone.neutral;
                     }
                 }
             }
@@ -204,7 +203,7 @@ export component TrainPage inherits Rectangle {
 
         // Footer: why Start is off, and the one main button
         Rectangle {
-            height: foot.min-height + 2 * Theme.s3;
+            height: max(Theme.control-h + 2 * Theme.s4, foot.min-height);
             background: Theme.surface;
             Rectangle {
                 height: 1px;
@@ -212,10 +211,9 @@ export component TrainPage inherits Rectangle {
                 background: Theme.border;
             }
             foot := HorizontalLayout {
+                padding: Theme.s4;
                 padding-left: Theme.s5;
                 padding-right: Theme.s5;
-                padding-top: Theme.s3;
-                padding-bottom: Theme.s3;
                 spacing: Theme.s4;
                 Text {
                     text: root.view.reason;
@@ -225,13 +223,19 @@ export component TrainPage inherits Rectangle {
                     wrap: word-wrap;
                     min-width: 0px;
                 }
-                main := Button {
-                    text: root.view.button;
-                    hotkey: root.view.hotkey;
-                    kind: root.view.button-kind;
-                    enabled: root.active && root.view.button-enabled;
-                    width: max(150px, self.min-width);
-                    clicked => { root.main-pressed(); }
+                VerticalLayout {
+                    alignment: center;
+                    horizontal-stretch: 0;
+                    preferred-width: max(150px, main.min-width);
+                    min-width: max(150px, main.min-width);
+                    max-width: max(150px, main.min-width);
+                    main := Button {
+                        text: root.view.button;
+                        hotkey: root.view.hotkey;
+                        kind: root.view.button-kind;
+                        enabled: root.active && root.view.button-enabled;
+                        clicked => { root.main-pressed(); }
+                    }
                 }
             }
         }

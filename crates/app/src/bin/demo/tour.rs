@@ -78,6 +78,36 @@ impl Ctx {
         ok()
     }
 
+    fn hover(&self, target: Target) -> Res {
+        let (x, y) = self.app.center(target).ok_or(format!("{target:?} is not on screen"))?;
+        self.event(WindowEvent::PointerMoved {
+            position: LogicalPosition::new(x, y),
+        });
+        ok()
+    }
+
+    fn press(&self, target: Target) -> Res {
+        self.hover(target)?;
+        let (x, y) = self.app.center(target).ok_or("gone")?;
+        self.event(WindowEvent::PointerPressed {
+            position: LogicalPosition::new(x, y),
+            button: PointerEventButton::Left,
+        });
+        ok()
+    }
+
+    /// Lets go of the button somewhere else, so the press is not a click.
+    fn release_away(&self) -> Res {
+        let position = LogicalPosition::new(2.0, 2.0);
+        self.event(WindowEvent::PointerMoved { position });
+        self.event(WindowEvent::PointerReleased {
+            position,
+            button: PointerEventButton::Left,
+        });
+        self.event(WindowEvent::PointerExited);
+        ok()
+    }
+
     fn key(&self, key: impl Into<slint::SharedString>) {
         let text = key.into();
         self.event(WindowEvent::KeyPressed { text: text.clone() });
@@ -133,6 +163,7 @@ fn scene_check(scene: Scene, c: &Ctx) -> Res {
     let button = snap.main_button();
     // The view on screen is the view of the snapshot that arrived.
     expect(v == view::view(&snap), "the window does not show the last snapshot")?;
+    expect(!c.app.text_cut(), "a headline or a figure is cut with \"...\"")?;
     match scene {
         Scene::NoId => expect(
             !v.connected && v.link_why == s::NEED_ID && !v.button_enabled && v.reason == s::NEED_ID,
@@ -212,6 +243,79 @@ fn steps() -> Vec<Step> {
         |c| c.click(Target::MainButton),
         |c| expect(!c.snap().training && c.app.view().button == s::START, "still running"),
         Some("03-stopped"),
+    ));
+
+    // How the controls look: hover, pressed, keyboard focus, disabled.
+    v.push(step(
+        "hover: main button",
+        |c| c.hover(Target::MainButton),
+        |_| ok(),
+        Some("look-1-hover-main"),
+    ));
+    v.push(step(
+        "pressed: main button",
+        |c| c.press(Target::MainButton),
+        |_| ok(),
+        Some("look-2-pressed-main"),
+    ));
+    v.push(step(
+        "letting go elsewhere is not a click",
+        |c| c.release_away(),
+        |c| expect(!c.snap().training, "it started"),
+        None,
+    ));
+    v.push(step(
+        "hover: nav item",
+        |c| c.hover(Target::Nav(2)),
+        |_| ok(),
+        Some("look-3-hover-nav"),
+    ));
+    v.push(step(
+        "hover: select",
+        |c| c.hover(Target::Select),
+        |_| ok(),
+        Some("look-4-hover-select"),
+    ));
+    v.push(step(
+        "focus: first Tab",
+        |c| {
+            c.event(WindowEvent::PointerExited);
+            c.key(Key::Tab);
+            ok()
+        },
+        |c| expect(!c.app.main_focused(), "focus should be on the navigation"),
+        Some("look-5-focus-nav"),
+    ));
+    v.push(step(
+        "disabled button, hovered",
+        |c| {
+            c.scene(Scene::NoId)?;
+            c.event(WindowEvent::PointerExited);
+            ok()
+        },
+        |c| scene_check(Scene::NoId, c),
+        Some("look-6-disabled"),
+    ));
+    v.push(step(
+        "hover: stop button",
+        |c| c.scene(Scene::IdleTraining),
+        |c| scene_check(Scene::IdleTraining, c),
+        None,
+    ));
+    v.push(step(
+        "hover: stop button (look)",
+        |c| c.hover(Target::MainButton),
+        |_| ok(),
+        Some("look-7-hover-stop"),
+    ));
+    v.push(step(
+        "back to idle",
+        |c| {
+            c.event(WindowEvent::PointerExited);
+            c.scene(Scene::Idle)
+        },
+        |c| scene_check(Scene::Idle, c),
+        None,
     ));
 
     // The select.
@@ -393,17 +497,7 @@ fn steps() -> Vec<Step> {
         |c| expect(c.app.is_mini(), "no mini window"),
         None,
     ));
-    for scene in [
-        Scene::NoId,
-        Scene::Idle,
-        Scene::Flying,
-        Scene::MissileOne,
-        Scene::MissilesSeveral,
-        Scene::Respawning,
-        Scene::RecordingRoute,
-        Scene::Stopped,
-        Scene::NoCards,
-    ] {
+    for scene in Scene::ALL {
         v.push(scene_step(scene, "mini"));
     }
     v.push(step(
@@ -500,6 +594,14 @@ fn steps() -> Vec<Step> {
         |c| scene_check(Scene::Flying, c),
         Some("min-flying-long"),
     ));
+    for scene in Scene::ALL {
+        v.push(step(
+            &format!("smallest size: scene {}", scene.name()),
+            move |c| c.scene(scene),
+            move |c| scene_check(scene, c),
+            None,
+        ));
+    }
     v.push(step(
         "smallest size: other pages",
         |c| c.click(Target::Nav(3)),
@@ -540,6 +642,12 @@ struct Runner {
 /// must be kept alive.
 pub fn start(app: App, engine: Rc<SimEngine>, bar: DemoBar, out: PathBuf, failed: Rc<Cell<bool>>) -> Timer {
     std::fs::create_dir_all(&out).expect("cannot create the folder for the pictures");
+    // Old pictures would hide a step that no longer saves one.
+    for entry in std::fs::read_dir(&out).expect("cannot read the folder").flatten() {
+        if entry.path().extension().is_some_and(|e| e == "png") {
+            let _ = std::fs::remove_file(entry.path());
+        }
+    }
     let steps = steps();
     println!("tour: {} steps, pictures in {}", steps.len(), out.display());
     let runner = Rc::new(RefCell::new(Runner {
@@ -638,6 +746,14 @@ fn finish(r: &mut Runner, failed: bool) {
         r.failures + usize::from(failed && r.failures == 0),
         r.began.elapsed().as_secs_f32()
     );
+    let pictures = std::fs::read_dir(&r.ctx.out)
+        .map(|d| {
+            d.flatten()
+                .filter(|e| e.path().extension().is_some_and(|x| x == "png"))
+                .count()
+        })
+        .unwrap_or(0);
+    println!("tour: {pictures} pictures in {}", r.ctx.out.display());
     r.done.set(failed);
     let _ = slint::quit_event_loop();
 }
