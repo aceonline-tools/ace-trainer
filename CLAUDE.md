@@ -1,0 +1,96 @@
+# AceTrainer, Rust rewrite
+
+Windows x64 companion app for a game client (see `README.md` for what it does for the player). The Python app
+(`acetrainer/`, `tests/`, `spike/`, `run.py`) is the proof of concept and the **behaviour reference**. This branch
+(`feat/rust-rewrite`) rewrites all of it in Rust with Slint (software renderer). New core features land in Python on
+`main`, are merged here (`docs/rust/sync.md`), then ported (`docs/rust/porting-map.md`).
+
+Priorities, in order: lowest RAM and CPU, then a good-looking UI.
+Development is on macOS Apple silicon. The product runs on Windows only.
+
+## Crates
+
+| Crate | What | May depend on |
+| --- | --- | --- |
+| `crates/core` | The contract (`Snapshot`, `Command`, `Engine`, `Publisher`) and the files (settings, routes, city trips). Platform-neutral, no window code, `forbid(unsafe_code)`. | serde, serde_json only |
+| `crates/sim` | `SimEngine`: a simulated `Engine` so the UI works without the game. | core |
+| `crates/app` | The Slint UI and its binaries (`demo` for now). All UI strings are in `src/strings.rs`. | core, sim, slint, png |
+
+Planned (suggestions, see the porting map): a platform-neutral logic crate (route, pilot, flight, ...) and a
+Windows-only engine behind `cfg(windows)`. Rules for them: `core` never depends on another crate; logic never depends
+on `app`, `sim` or Windows crates; only the Windows engine uses `unsafe` and Win32. The overlay windows are direct
+Win32, not Slint.
+
+## Commands
+
+    scripts/demo.sh                      # opens the demo window (release, software renderer)
+    scripts/demo.sh --probe <folder>     # drives itself: clicks, presses a key, saves 3 PNGs in <folder>
+    scripts/check.sh                     # rustfmt check, clippy -D warnings, all tests
+    scripts/windows.sh                   # type-check for x86_64-pc-windows-msvc (no linking)
+
+`scripts/windows.sh build` (linked .exe through Zig) is **on hold** until the owner decides about the Zig download.
+Do not run it and do not install Zig. See `docs/rust/windows-build.md`.
+
+Cargo is found through `scripts/env.sh` (rustup, no shell profile changes). Slint licence: `docs/rust/slint-licence.md`.
+
+## Rules
+
+- **Python files are read-only here.** Never edit `acetrainer/`, `tests/`, `spike/`, `run.py`, `requirements.txt`. They
+  must stay equal to `main`'s, so merges stay conflict-free. A Python bug is fixed on `main`, then merged.
+- **UI text is Vietnamese and lives in one place**: `crates/app/src/strings.rs`. The `.slint` files hold no user text (the window title is the only literal now); Rust code sets it from `strings.rs`. Check that every new string shows its accents in a screenshot.
+- Code, comments and docs are in simple English, short sentences, like `README.md`. No filler.
+- **No async runtime** (no tokio), **no web view**. Threads and channels are enough.
+- **Few dependencies.** Each new crate needs a reason (size, RAM, build time). Slint keeps its features off
+  except the software renderer (`crates/app/Cargo.toml`). Pin what Slint needs (`=1.19.1`).
+- **Redraw only on change.** The UI gets a new `Snapshot` only when the engine's value changed (`Publisher`). No UI
+  timers and no animation while idle. A timer is allowed only while something visibly moves, and stops after.
+- Files keep the Python shapes (`settings.json`, `route-<ns>.json`, `city-<city>-<ns>.json` in `%APPDATA%\AceTrainer`).
+  A Python app and the Rust app must read each other's files.
+- Python tests are the specification. Port a module together with the behaviour of the tests named in the map.
+- The game is read-only except `zoom.py`'s eight camera numbers. Keep that one writer small and separate.
+- Commit with explicit paths (`git add <paths>`), never `git add -A`: other people may work in the same tree.
+
+### Panic policy
+
+`panic = "unwind"` in `Cargo.toml`, on purpose. Held keys are released and the game's camera is put back in the
+`Drop` of the guard that owns the keys or the camera; unwinding runs it. Do not switch to `abort` and do not
+`std::process::exit` while a guard is alive. It does **not** cover a killed process, an abort (a panic while
+unwinding), or a power cut. A camera left changed is repaired by "camera back to normal", as in Python. The real engine should
+catch a panic on its thread, end training with the reason, and let the UI show it (not built yet).
+
+## Resource budget (Windows app, main window closed, game running)
+
+| | Limit |
+| --- | --- |
+| RAM (private working set) | under 20 MB |
+| CPU, idle | under 1% |
+| CPU, in flight | under 2% |
+| `.exe` (release, stripped) | under 10 MB |
+
+These are the targets for the Windows build. **Numbers measured on macOS are not Windows results.** Quote them only as
+"macOS, not Windows", and use them for comparing changes, not for claiming the budget. The budget is proven only by a
+measurement on a Windows machine (Task Manager / `Get-Process`, a few minutes, same steps each time).
+
+## How work is verified
+
+| Claim | Proof |
+| --- | --- |
+| Formatting, lints, logic | `scripts/check.sh` passes (it runs `cargo test`). Port a Python test as a Rust test. |
+| It compiles for Windows | `scripts/windows.sh` finishes with no errors or warnings. |
+| The UI looks and works | `scripts/demo.sh --probe <folder>`, then **open the PNGs and look at them**: text cut off, accents, contrast, button states. Passing tests do not show this. |
+| No redraw or work while idle | A test that counts snapshots / sink calls (see `Publisher`), plus reading the code for timers. |
+| Python behaviour is kept | The same case as in the named Python test, in a Rust test. |
+
+Only a Windows machine can prove: that the `.exe` runs, the software renderer and fonts (Segoe UI) with Vietnamese
+accents, DPI scaling, memory reading and offsets, input, the overlay above the game, hotkeys, `Drop` cleanup on
+a real panic, and every number in the resource budget. Say plainly what was not run on Windows.
+The probe on macOS proves the layout of the software renderer only.
+
+## Docs
+
+- `README.md`: what the app does (the player's view). Do not change it.
+- `docs/rust/porting-map.md`: every Python module, its Rust place, status, traps. Update it with each port.
+- `docs/rust/sync.md`: how to merge `main` here. Holds `Last main commit synced`.
+- `docs/rust/windows-build.md`: Windows type-check, linked .exe (on hold).
+- `docs/rust/slint-licence.md`: which Slint licence applies.
+- `docs/2026-12-29-*.md`: Python design notes (access card, return flight). Read them before porting those features.

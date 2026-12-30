@@ -1,0 +1,88 @@
+# Bringing changes over from main
+
+New core features land in Python on `main`. This branch (`feat/rust-rewrite`) merges them, then ports them.
+This branch never changes a Python file, so a merge has no conflicts there.
+
+Last main commit synced: 89a1ec7
+
+(Update that line in the merge's follow-up commit, step 7. Nothing else in this file is changed by a sync.)
+
+## Which `main`
+
+Use **`origin/main`**, after `git fetch origin`.
+
+Why: local `main` is the owner's working copy (it is checked out in `/Users/yanmad27/workspace/ace-trainer`, so it
+cannot be checked out or pulled from this worktree). It can be behind `origin/main`, or ahead with commits that were
+never pushed. `origin/main` is the shared one, and the same for everybody.
+
+At commit `dd91da5` both were at `89a1ec7`. Before every merge, compare them:
+
+    git rev-list --left-right --count main...origin/main
+
+The first number is commits only on local `main`, the second only on `origin/main`. If the first number is above 0,
+stop and ask the owner: push them, or say that they should be merged from local `main` instead.
+
+## Steps
+
+All commands run in this worktree, with a clean `git status` (commit or set aside your own work first; do not use
+`git stash`, other worktrees share it).
+
+1. **Fetch** (needs the SSH key for `git@github.com`):
+
+       git fetch origin
+
+2. **See what is new** since the last synced commit, only in the parts that matter:
+
+       LAST=$(grep '^Last main commit synced: ' docs/rust/sync.md | awk '{print $NF}')
+       git log --oneline --stat $LAST..origin/main -- acetrainer tests docs run.py spike requirements.txt README.md
+       git diff $LAST origin/main -- acetrainer tests docs run.py
+
+   Nothing printed: nothing to port. You may still merge to keep up, then do steps 5 to 7.
+   Read the new `docs/*.md` (design notes): they say what the feature should do.
+
+3. **Dry run** (changes nothing, prints conflicts if any):
+
+       git merge-tree --write-tree HEAD origin/main >/dev/null && echo clean
+
+4. **Merge**:
+
+       git merge --no-ff origin/main -m "Merge main (<short list of what is new>)"
+
+5. **Check that Python files equal main's.** Both commands must print nothing:
+
+       git diff --name-status origin/main -- acetrainer tests spike run.py requirements.txt
+       git diff --name-status origin/main -- docs ':!docs/rust'
+
+   A line here means this branch changed a Python file or a main doc. Undo that line with
+   `git checkout origin/main -- <path>` and commit.
+   (`README.md` may differ in a way that is main's own, take it as main has it.)
+
+6. **Check the Rust side still builds**: `scripts/check.sh` and `scripts/windows.sh`. A merge does not touch
+   `crates/`, so a failure here is not caused by the merge.
+
+7. **Update the map and record the commit**:
+   - In `porting-map.md`, for every Python module in the diff of step 2: add or change the row (new module, new
+     constant or timing, new behaviour, new or changed test). A changed module whose Rust part exists gets a note
+     "Python changed at `<sha>`, Rust not yet updated" until ported. Add new features to the feature table.
+   - Set the line `Last main commit synced:` above to `git rev-parse --short origin/main`.
+   - Commit with explicit paths: `git add docs/rust/porting-map.md docs/rust/sync.md`, then
+     `git commit -m "Sync map to main <sha>" -- docs/rust/porting-map.md docs/rust/sync.md`.
+
+Do not push. Pushing is the owner's decision.
+
+## If there is a conflict
+
+It should not happen in Python files. What this branch changes: `crates/`, `scripts/`, `docs/rust/`, `CLAUDE.md`,
+`Cargo.*`, `rust-toolchain.toml`, `rustfmt.toml`, `.gitignore`. A conflict is possible only if `main` touches one of
+these (for example `.gitignore`, or a `CLAUDE.md` of its own).
+
+- Python file in conflict: this branch changed it by mistake. Take main's: `git checkout origin/main -- <path>`,
+  `git add <path>`, finish the merge, and find out how the branch changed it (`git log --oneline -- <path>`).
+- `.gitignore` or similar: keep both sides' lines.
+- `CLAUDE.md` from main: keep this branch's file; put anything useful from main's under a heading at the end.
+- Unsure: `git merge --abort` (safe, nothing is lost) and ask the owner.
+
+## What was checked
+
+Steps 2, 3 and 5 and the `rev-list` comparison were run read-only at `dd91da5` against the local `origin/main` ref
+(`89a1ec7`): nothing new, merge clean, no differences. Steps 1 (needs network and SSH), 4 and 7 were not run.
