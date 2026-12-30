@@ -59,7 +59,7 @@ fn main() {
 fn show(ui: &Demo, snapshot: &Snapshot) {
     let running = !matches!(snapshot.phase, Phase::Idle);
     ui.set_state(strings::phase(&snapshot.phase).into());
-    ui.set_returns(strings::returns(snapshot.returns_used, snapshot.returns_limit).into());
+    ui.set_returns(strings::returns(snapshot.returns_used, snapshot.settings.returns).into());
     ui.set_action_text(SharedString::from(if running { strings::STOP } else { strings::START }));
 }
 

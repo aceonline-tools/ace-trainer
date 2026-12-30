@@ -1,10 +1,48 @@
 //! Everything the UI shows, as one value. Two equal snapshots mean nothing changed.
 
 use serde::{Deserialize, Serialize};
+use std::ops::Deref;
+use std::sync::Arc;
 
 pub const FOVS: (f64, f64) = (1.0, 1000.0);
 pub const DISTANCES: (f64, f64) = (60.0, 10_000_000.0);
 pub const ANGLES: (f64, f64) = (-88.0, 88.0);
+
+/// A list that is shared, not copied, when a snapshot is cloned. Comparing two that are the same list is
+/// one pointer check; the engine keeps one `Shared` and clones it into each snapshot until the list changes.
+#[derive(Debug)]
+pub struct Shared<T>(Arc<[T]>);
+
+impl<T> Clone for Shared<T> {
+    fn clone(&self) -> Self {
+        Shared(Arc::clone(&self.0))
+    }
+}
+
+impl<T> Default for Shared<T> {
+    fn default() -> Self {
+        Shared(Arc::from([]))
+    }
+}
+
+impl<T> From<Vec<T>> for Shared<T> {
+    fn from(v: Vec<T>) -> Self {
+        Shared(v.into())
+    }
+}
+
+impl<T> Deref for Shared<T> {
+    type Target = [T];
+    fn deref(&self) -> &[T] {
+        &self.0
+    }
+}
+
+impl<T: PartialEq> PartialEq for Shared<T> {
+    fn eq(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.0, &other.0) || self.0 == other.0
+    }
+}
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Snapshot {
@@ -14,16 +52,14 @@ pub struct Snapshot {
     pub ship: Option<Ship>,
     /// Missiles aimed at the ship, the most urgent first.
     pub missiles: Vec<Missile>,
+    /// Returns in a row so far; the limit is `settings.returns`.
     pub returns_used: u32,
-    /// Returns in a row allowed.
-    pub returns_limit: u32,
     pub cards: Cards,
-    pub routes: Vec<RouteInfo>,
-    /// File name of the chosen route.
-    pub chosen_route: Option<String>,
-    pub trips: Vec<TripInfo>,
+    /// The chosen route is the one whose `id` is `settings.route`.
+    pub routes: Shared<RouteInfo>,
+    pub trips: Shared<TripInfo>,
     pub settings: Settings,
-    pub log: Vec<LogLine>,
+    pub log: Shared<LogLine>,
 }
 
 impl Default for Snapshot {
@@ -34,13 +70,11 @@ impl Default for Snapshot {
             ship: None,
             missiles: Vec::new(),
             returns_used: 0,
-            returns_limit: 3,
             cards: Cards::Unknown,
-            routes: Vec::new(),
-            chosen_route: None,
-            trips: Vec::new(),
+            routes: Shared::default(),
+            trips: Shared::default(),
             settings: Settings::default(),
-            log: Vec::new(),
+            log: Shared::default(),
         }
     }
 }
@@ -134,6 +168,8 @@ pub struct RouteInfo {
     pub name: String,
     pub map: i64,
     pub metres: f64,
+    /// For drawing the route in 2D; shared with the engine, not copied.
+    pub points: Shared<[f64; 3]>,
 }
 
 #[derive(Clone, Debug, PartialEq)]

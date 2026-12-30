@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Windows x64 from macOS. See docs/rust/windows-build.md.
 #   scripts/windows.sh          type-check only (msvc target, needs nothing but rustup)
-#   scripts/windows.sh build    linked demo.exe (windows-gnu target, needs zig and cargo-zigbuild, user-level)
+#   scripts/windows.sh build    ON HOLD until the owner agrees to Zig (see the doc). Linked demo.exe (windows-gnu target, needs zig and cargo-zigbuild, user-level)
 set -euo pipefail
 source "$(dirname "$0")/env.sh"
 if [ "${1:-}" = build ]; then

@@ -9,7 +9,13 @@ Everything is user-level: no Homebrew, no sudo, no Microsoft files, no licence a
 Runs `cargo check --workspace --all-targets --target x86_64-pc-windows-msvc`. Needs only rustup's Rust target
 (`rust-toolchain.toml` installs it). Result on 2026-12-30: finished with no errors or warnings.
 
-## Linked .exe: works, but the .exe was never run
+## Linked .exe: tried once, on hold
+
+**Zig is a separate user-level download from ziglang.org. It is not a cargo-installed helper**, so it was outside
+the permission given for this task (rustup, Rust targets, cargo-installed helpers). It stays on disk, unused,
+until the owner agrees. **Do not run `scripts/windows.sh build` until then.**
+
+To remove it: `rm -rf ~/.local/zig` (Zig only), and `cargo uninstall cargo-zigbuild` (the cargo helper).
 
     scripts/windows.sh build
 
@@ -22,7 +28,7 @@ and linker (Zig carries its own mingw headers and import libraries). One-time se
     # unpacked to ~/.local/zig/zig-aarch64-macos-0.17.1/
 
 Result: `PE32+ executable (console) x86-64, for MS Windows`, 7.5 MB (`strip` on, `opt-level = "z"`).
-**Only linked. It has not been run on Windows**, so nothing is claimed about it working there.
+**Only linked, in one trial run. It has not been run on Windows**, so nothing is claimed about it working there.
 
 Limits of this route:
 - It is the **gnu** ABI (mingw), not **msvc**. Fine for a demo; for a release decide whether msvc is wanted
