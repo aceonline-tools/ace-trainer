@@ -9,14 +9,18 @@ import time
 
 from acetrainer.game import GameError
 
-HOTKEYS = {"trip": 0x76, "record": 0x77, "start": 0x24, "stop": 0x79}      # F7, F8, Home, F10. F9 is the game's settings
+HOTKEYS = {"trip": 0x76, "record": 0x77, "start": 0x24, "stop": 0x23, "stop too": 0x79}
+# F7, F8, Home, End, F10. The game itself uses F9 (settings) and F10 (a panel in the middle of the window)
 WATCHED = {"left": 0x01, "right": 0x02, "I": 0x49, "Enter": 0x0D, "Esc": 0x1B}      # for recording a city trip
+
+BUTTONS = {"left": (0x01, 0x0002, 0x0004), "right": (0x02, 0x0008, 0x0010)}     # key code, press, let go
 
 
 class Pad:
     def __init__(self, pid):
         from ctypes import wintypes as w
         self._w, self.pid, self.down, self.placed, self._window = w, pid, set(), None, None
+        self.buttons = set()                # mouse buttons this app keeps down
         self._u = u = ctypes.WinDLL("user32", use_last_error=True)
         u.GetForegroundWindow.restype = w.HWND
         u.GetWindowThreadProcessId.argtypes = [w.HWND, ctypes.POINTER(w.DWORD)]
@@ -24,6 +28,7 @@ class Pad:
         u.ClientToScreen.argtypes = [w.HWND, ctypes.POINTER(w.POINT)]
         u.GetCursorPos.argtypes = [ctypes.POINTER(w.POINT)]
         u.SetForegroundWindow.argtypes = [w.HWND]
+        u.GetAsyncKeyState.restype = ctypes.c_short
 
         class Mouse(ctypes.Structure):
             _fields_ = [("dx", w.LONG), ("dy", w.LONG), ("data", w.DWORD), ("flags", w.DWORD),
@@ -113,6 +118,16 @@ class Pad:
         finally:
             self._button(0x0010)
 
+    def button(self, name, on):
+        """Keep a mouse button down, or let go of it. Pressed again if the player touching the same button ended it."""
+        code, press, let_go = BUTTONS[name]
+        if on and not (name in self.buttons and self._u.GetAsyncKeyState(code) & 0x8000):
+            self._button(press)
+            self.buttons.add(name)
+        elif not on and name in self.buttons:
+            self.buttons.discard(name)
+            self._button(let_go)
+
     def _button(self, flag, data=0):
         letting_go = flag in (0x0004, 0x0010)
         if not letting_go and not self.in_front():
@@ -141,6 +156,8 @@ class Pad:
         self._send(key, False)
 
     def release(self):
+        for name in list(self.buttons):
+            self.button(name, False)
         for key in list(self.down):
             self._send(key, False)
 
@@ -226,6 +243,6 @@ class Hotkeys:
             value = self._u.GetAsyncKeyState(code)
             down = bool(value & 0x8000)
             if (down or value & 1) and not self._was[name]:
-                out.add(name)
+                out.add(name.split()[0])
             self._was[name] = down
         return out

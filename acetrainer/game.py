@@ -119,12 +119,18 @@ def _is_unit(v):
 
 
 def _straightened(up, direction):
-    """up with length 1, or None if it is no such thing. In fast turns the game leaves it shorter (seen: 0.40)."""
+    """up with length 1 and square to direction, or None if it is no such thing.
+
+    In fast turns the game leaves it shorter (seen: 0.40), and not square while it takes off (seen: 0.23).
+    """
     length = math.sqrt(sum(c * c for c in up)) if up else 0.0
-    if not 0.01 < length < 1.02 or not _is_unit(direction) \
-            or abs(sum(a * b for a, b in zip(up, direction))) > 0.05:
+    if not 0.01 < length < 1.02 or not _is_unit(direction):
         return None
-    return tuple(c / length for c in up)
+    lean = sum(a * b for a, b in zip(up, direction)) / length
+    if abs(lean) > 0.5:
+        return None
+    straight = math.sqrt(1 - lean * lean)
+    return tuple((a / length - lean * b) / straight for a, b in zip(up, direction))
 
 
 class Ship:

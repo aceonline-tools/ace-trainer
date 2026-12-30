@@ -75,13 +75,17 @@ class ShipTest(unittest.TestCase):
                          ((0.31013330817222595, -0.32745519280433655, -0.8925191760063171),
                           (0.1015547588467598, 0.8927731513977051, -0.2922600507736206)),
                          ((-0.3852989673614502, 0.7000119090080261, 0.6012719869613647),
-                          (0.3664006292819977, 0.14885932207107544, 0.06148713082075119))):
+                          (0.3664006292819977, 0.14885932207107544, 0.06148713082075119)),
+                         ((0.02572072483599186, 0.11370095610618591, -0.9931820631027222),          # these two while taking off
+                          (0.009496285580098629, 0.9934821724891663, -0.11348938941955566)),
+                         ((0.4079281687736511, 0.09468478709459305, -0.9080910682678223),
+                          (0.027128558605909348, 0.9953901171684265, -0.09160071611404419))):
             mem = FakeMemory(game.SHIP_SLOT)
             ship = game.Ship(mem, 6165)
             struct.pack_into("<6f", mem.heap, SHIP + 72, *up, *nose)
             s = ship.read()
             self.assertAlmostEqual(sum(v * v for v in s.up), 1.0, places=5)
-            self.assertAlmostEqual(sum(a * b for a, b in zip(s.up, s.dir)), 0.0, places=2)
+            self.assertAlmostEqual(sum(a * b for a, b in zip(s.up, s.dir)), 0.0, places=5)
 
     def test_a_character_without_direction_is_read(self):
         mem = FakeMemory(game.SHIP_SLOT)

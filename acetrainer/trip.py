@@ -256,7 +256,7 @@ class CityTrip:
                     self.bag.window()           # finding it can take a while, so it begins early
                 except GameError:
                     pass
-            return f"In the city. Using the next access card in {self.go - now:.0f} s. F10 cancels."
+            return f"In the city. Using the next access card in {self.go - now:.0f} s. End cancels."
         if not self.shops:
             self._same_size(pad)
         self.note(f"arrived in city {state.map} at {[round(v) for v in state.pos]}")

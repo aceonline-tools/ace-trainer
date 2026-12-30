@@ -1,3 +1,4 @@
+import json
 import os
 import tempfile
 import unittest
@@ -8,7 +9,7 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 try:
     from PySide6.QtCore import Qt
     from PySide6.QtGui import QColor
-    from PySide6.QtWidgets import QApplication, QInputDialog, QLabel, QMessageBox
+    from PySide6.QtWidgets import QApplication, QInputDialog, QLabel, QLayout, QMessageBox
 except ImportError:
     raise unittest.SkipTest("needs PySide6")
 
@@ -17,7 +18,7 @@ from acetrainer.route import Route
 from acetrainer.threats import Missile
 from acetrainer.window import LINGER, Window, report_text
 from acetrainer.worker import Mark
-from acetrainer.zoom import Look
+from acetrainer.zoom import CHANGED
 from tests.test_flight import CANYON
 from tests.test_worker import Rig
 
@@ -54,7 +55,7 @@ class WindowTest(unittest.TestCase):
 
     def test_first_start_shows_the_steps_then_start_and_stop(self):
         rig, w = self.open()
-        self.assertEqual((w.tabs.currentIndex(), self.opened(w), w.head.text()), (2, [1], "Not set up yet"))
+        self.assertEqual((w.tabs.currentIndex(), self.opened(w), w.head.text()), (1, [1], "Not set up yet"))
         self.assertFalse(w.main.isEnabled())
         self.enter_id(rig, w)
         self.assertIn("HP 900 / 900     Map 3003", w.facts.text())
@@ -209,6 +210,10 @@ class WindowTest(unittest.TestCase):
         w.tabs.setCurrentIndex(0)
         self.assertReadable(w)
         self.assertLess(w.height(), tall - 80)          # no empty room left over
+        for n in range(2):                              # Windows refuses to make a window lower than this
+            w.tabs.setCurrentIndex(n)
+            self.app.processEvents()
+            self.assertLessEqual(QLayout.closestAcceptableSize(w, w.size()).height(), w.height(), n)
         self.assertEqual(w.width(), 480)
         for text in ("Short.", "The game window has another size than when the city trip was recorded " * 2, "Short."):
             w.over.show_over(rig.game.area(), "Top left", "Needs you", "red", text, "Home starts")
@@ -225,7 +230,7 @@ class WindowTest(unittest.TestCase):
         o, (left, top, width, height) = w.over, rig.game.area()
         self.assertTrue(o.isVisible())
         self.assertIn("Flying to your spot", o.head.text())
-        self.assertIn("F10 stops", o.facts.text())
+        self.assertIn("End stops", o.facts.text())
         self.assertTrue(o.windowFlags() & Qt.WindowType.WindowTransparentForInput)      # clicks reach the game
         for place in PLACES[1:]:
             w.place.setCurrentText(place)
@@ -320,47 +325,89 @@ class WindowTest(unittest.TestCase):
         for away in range(0, 1100, 25):
             self.assertGreater((light(colour_at(away)) + 0.05) / (light(behind.name()) + 0.05), 4.5, away)
 
-    def test_camera(self):
-        rig, w = self.open()
-        self.enter_id(rig, w)
-        looks = []
-        rig.worker.look, rig.worker.normal_view = looks.append, lambda: looks.append("normal")
-        self.assertEqual(w.camera.look(), Look())
-        w.camera.distance.slider.setValue(500)                      # moving it ticks it
-        self.assertTrue(w.camera.distance.check.isChecked())
-        self.assertEqual(looks[-1], Look(distance=w.camera.distance.spin.value(), angle=88))    # and looks down
-        w.camera.distance.check.setChecked(False)
-        self.assertEqual(looks[-1], Look())
-        w.camera.distance.slider.setValue(600)
-        w.camera.angle.check.setChecked(False)                      # from behind, if that is wanted
-        self.assertEqual(looks[-1], Look(distance=w.camera.distance.spin.value()))
-        w.camera.set_values(w.camera.values())
-        self.assertIsNone(w.camera.look().angle)
-        w.camera.fov.spin.setValue(1000)
-        w.camera.angle.check.setChecked(True)
-        self.assertEqual(looks[-1][::2], (1000, 88))
-        rig.worker._set(view="The game keeps undoing the change. The view is left to the game. " * 2)
-        w.refresh()
+    def pick(self, box, index):
+        """As the player does."""
+        box.setCurrentIndex(index)
+        box.activated.emit(index)
+
+    def test_farm(self):
+        from tests.test_farm import SLOTS, FakeFarm, SPOT
+        rig = Rig(FakeFarm, pos=SPOT, slots=(0,) + SLOTS[1:])
+        rig.worker._make_bag = lambda mem, address: rig.game
+        rig.worker._make_zoom = lambda pid: mock.Mock(pid=pid, status=CHANGED)
+        w = Window(rig.worker, self.folder)
+        w.timer.stop()
+        w.quick.stop()
+        self.addCleanup(w.close)
+        w.store.save(Route("good", 3003, CANYON.points))
+        w._show_routes()
+        self.assertIsNone(w.farm.plan())
+        w.tabs.setCurrentIndex(0)
         w.show()
-        w.tabs.setCurrentIndex(1)
+        self.assertReadable(w)
+        low = w.height()
+        w.farm.on.setChecked(True)
+        self.assertReadable(w)
+        self.assertGreater(w.height(), low + 100)
+        w.farm.on.setChecked(False)
+        self.assertReadable(w)
+        room = w.screen().availableGeometry()
+        w.move(50, room.bottom() - low - 5)                 # low on the screen: it moves up as it grows
+        w.farm.on.setChecked(True)
+        self.assertReadable(w)
+        self.assertTrue(w.y() == room.top() or w.frameGeometry().bottom() <= room.bottom())
+        self.enter_id(rig, w)
         self.assertReadable(w)
         self.assertEqual(w.width(), 480)
-        self.assertIn("Camera view: The game", report_text(rig.worker.status, {}))
-        w.camera.fov.check.setChecked(False)
-        wanted = w.camera.look()
-        w.close()
-        rig, w = self.open()                                        # comes back as it was, without a click
-        rig.worker._make_zoom = lambda pid: mock.Mock(pid=pid, status="The view is changed.")
+        left, right = w.farm.fire.values()
+        siege, shield, box, skills, supplies = w.farm.use.values()
+        self.assertEqual([left.itemText(i) for i in range(left.count())], [
+            "Rantea, 6,000 shots, worn", "Tamuz Big Smash, 3,500 shots, cell 5", "Tamuz Big Smash, 900 shots, cell 28",
+            "Do not fire"])
+        self.assertEqual([right.itemText(i) for i in range(right.count())], ["Arien, 5,700 shots, worn", "Do not fire"])
+        self.assertEqual((skills.about.text(), supplies.about.text()), ("key 9, page 2", "key 0, page 2"))
+        self.assertEqual((siege.about.text(), shield.about.text()), ("not on a quick slot", "key 2, page 1"))
+        self.assertEqual(box.about.text(), "3 in the bag, key 0, page 1")
+        rig.game.slots[0] = SLOTS[0]
+        self.pick(right, 1)
+        self.pick(left, 2)
+        shield.check.setChecked(False)
+        w.farm.distance.setValue(500_000)
+        self.assertEqual(w.farm.plan(), (500_000, (602, None), (SLOTS[0], SLOTS[9], SLOTS[18], SLOTS[19])))
+        rig.run(3)
+        w.main.click()
+        rig.run(60, until=lambda s: "Firing" in s.text)
+        rig.run(1)
+        w.refresh()
+        self.assertEqual((w.head.text(), rig.game.buttons), ("Farming", {"left"}))
+        self.assertIn("Firing. Ammo", w.text.text())
+        self.assertFalse(w.farm.on.isEnabled() or left.isEnabled())
+        self.assertEqual((left.currentText(), right.currentText()), (
+            f"Tamuz Big Smash, {rig.worker.status.gear.weapons[0].shots:,} shots, worn", "Do not fire"))
+        self.assertIn("Gear: (Weapon(name='Tamuz Big Smash', shots=", report_text(rig.worker.status, {}))
+        w.main.click()
         self.after(rig, w)
-        self.assertEqual((w.camera.look(), rig.worker._look, w.camera.fov.spin.value()), (wanted, wanted, 1000))
-        self.assertEqual(w.view.text(), "The view is changed.")
-        w.camera.set_values({"fov": "x", "distance": [float("nan"), True], "angle": [5], "other": [1, True]})
-        self.assertEqual(w.camera.look(), wanted)
-        w.camera.normal.click()
-        self.assertEqual(w.camera.look(), Look())
+        self.assertEqual((w.head.text(), rig.game.buttons), ("Ready", set()))
+        wanted = w.farm.plan()
+        killed = w._load_settings()
+        self.assertTrue(killed["view changed"])
         w.close()
+        self.assertFalse(w._load_settings()["view changed"])
         rig, w = self.open()
-        self.assertEqual((w.camera.look(), w.camera.fov.spin.value()), (Look(), 1000))
+        self.after(rig, w)
+        self.assertFalse(rig.worker._restore)
+        w.close()
+        killed["view changed"] = True                           # as if it was killed while farming
+        w.settings_file.write_text(json.dumps(killed), "utf-8")
+        rig, w = self.open()
+        self.assertEqual((w.farm.plan(), rig.worker._farm), (wanted, None))
+        zoom = mock.Mock(pid=7, status="")
+        rig.worker._make_zoom = lambda pid: zoom
+        self.after(rig, w)
+        zoom.reset.assert_called_once()
+        self.assertEqual(rig.worker._farm, wanted)
+        w.farm.set_values({"on": 1, "distance": "x", "not": 5})
+        self.assertIsNone(w.farm.plan())
 
     def test_damaged_files_do_not_stop_it(self):
         (self.folder / "settings.json").write_text("[1", "utf-8")

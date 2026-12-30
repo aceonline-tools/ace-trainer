@@ -27,6 +27,7 @@ class FakeGame:
         self.home, self.home_map, self.esc_needed = (9830.0, 650.0, 5720.0), map_id, 1     # respawning
         self.at = self.placed = (0.0, 0.0)
         self.can_bring = False                  # Windows may refuse to put the game in front
+        self.buttons = set()                    # mouse buttons that are down
         self.front, self.down, self.beeps, self.pressed, self.wanted_keys = True, set(), 0, [], []
 
     # what the ship shows
@@ -82,6 +83,9 @@ class FakeGame:
     def hold(self, key, on):
         (self.down.add if on else self.down.discard)(key)
 
+    def button(self, name, on):
+        (self.buttons.add if on else self.buttons.discard)(name)
+
     def tap(self, key):
         self.pressed.append(key)
         if key == KEY_W:
@@ -94,6 +98,7 @@ class FakeGame:
 
     def release(self):
         self.down.clear()
+        self.buttons.clear()
 
     def beep(self):
         self.beeps += 1

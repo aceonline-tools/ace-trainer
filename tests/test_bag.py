@@ -101,7 +101,7 @@ class ReadingTest(unittest.TestCase):
         worn, box, card = Bag(client, SHIP).items()
         self.assertEqual((worn.uid, worn.number, worn.cell, worn.worn, worn.count), (0x11A193A, 9905711, 7, True, 1))
         self.assertEqual((box.uid, box.number, box.cell, box.worn, box.count), (0xD79633, 7009230, 115, False, 233))
-        self.assertEqual(card, Item(99, 9965201, 149, False, CARD, 233))
+        self.assertEqual(card, Item(99, 9965201, 149, False, CARD, 233, 0))
         self.assertEqual(cards_in([worn, box, card]), [card])
 
     def test_which_ones_are_cards(self):

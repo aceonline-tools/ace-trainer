@@ -9,30 +9,33 @@ from collections import deque
 from datetime import datetime
 from typing import NamedTuple, Optional
 
-from acetrainer.bag import Bag, card_worn, cards_in
+from acetrainer.bag import Bag, card_worn, cards_in, weapons_in
+from acetrainer.farm import BOX, FLYING, KEY_C, Farm, GearReader, SiegeOff, problem
 from acetrainer.flight import Flight, Stopped
-from acetrainer.game import AntiCheatActive, Camera, GameError
+from acetrainer.game import LANDED, AntiCheatActive, Camera, GameError
 from acetrainer.respawn import SAME_SPOT, Respawn, is_dead, pick_route
 from acetrainer.route import Recorder, RouteError
 from acetrainer.shop import Shops
 from acetrainer.streets import CITIES
 from acetrainer.threats import Threats
 from acetrainer.trip import CityTrip, TripRecorder
-from acetrainer.zoom import NORMAL, Zoom
+from acetrainer.zoom import CHANGED, NORMAL, SEARCHING, Look, Zoom
 
 STEP = 0.05
 RETRY = 2.0             # seconds between tries to reach the game
 LOOK_AGAIN = 10.0       # seconds between tries to find the game's list of shots, and the bag
-COUNT = 2.0             # seconds between looks into the bag
+COUNT = 2.0             # seconds between looks into the bag, and at the weapons and quick slots
+COUNT_FARMING = 0.1     # at the weapons and quick slots while farming
 FRONT = 30.0            # seconds to wait for the player to click into the game
 UNSEEN = 5.0            # seconds without the ship after which the camera view is left to the game
+LIFTS = 5               # presses of C to take off
 GAP = 60.0              # seconds the ship may be gone during a flight that is part of the training
 HUNTED = 300.0          # seconds of hunting after which earlier deaths no longer count
 
 
 class Status(NamedTuple):
     mode: str = "idle"                  # idle, recording, learning (a city trip), respawning,
-                                        # city, waiting (for the game window), flying
+                                        # city, waiting (for the game window), flying, farming
     connected: bool = False
     game: str = "Enter your character ID."
     state: Optional[object] = None
@@ -43,6 +46,9 @@ class Status(NamedTuple):
     going_back: bool = False            # goes back in from the city by itself, with an access card
     cards: Optional[int] = None         # access cards in the bag; None: not known
     card_worn: bool = False             # one is in use
+    boxes: Optional[int] = None         # ammo boxes in the bag; None: not known
+    weapons: Optional[tuple] = None     # bag.Item, the weapons in the bag that are not worn; None: not known
+    gear: Optional[object] = None       # farm.Gear: weapons, skills in use, quick slots; None: not known
     missiles: tuple = ()                # threats.Missile, the most urgent first
     view: str = ""                      # what there is to say about the changed camera view
 
@@ -64,15 +70,19 @@ class Worker:
     make_threats(memory, address of the ship) -> what reads the missiles aimed at it.
     make_eye(memory) -> the camera again, for marks(), but found at once or not at all.
     make_bag(memory, address of the ship) -> what reads the bag. make_shops(memory) -> what reads the city's shops.
-    make_zoom(pid) -> what changes the camera view. Only made once the player wants that.
+    make_gear(memory, address of the ship) -> what reads the weapons, skills in use and quick slots.
+    make_zoom(pid) -> what changes the camera view. Only made once that is needed.
     """
 
     def __init__(self, connect, make_pad, hotkeys, make_watcher=None, make_camera=Camera, now=time.monotonic,
                  sleep=time.sleep, make_threats=Threats, make_eye=lambda mem: Camera(mem, quick=True),
-                 make_zoom=lambda pid: Zoom(pid).open(), make_bag=Bag, make_shops=Shops):
+                 make_zoom=lambda pid: Zoom(pid).open(), make_bag=Bag, make_shops=Shops,
+                 make_gear=GearReader):
+        self._make_gear, self._gear, self._gear_at = make_gear, None, 0.0
+        self._farm = None                   # farm.Plan: what to do at the spot; None: leave it to the player
         self._make_shops = make_shops
         self._make_bag, self._bag, self._bag_at, self._worn = make_bag, None, 0.0, False
-        self._make_zoom, self._zoom, self._look, self._normal = make_zoom, None, NORMAL, False
+        self._make_zoom, self._zoom, self._restore = make_zoom, None, False
         self._seen_at = 0.0                 # when the ship was last read
         self._make_eye, self._eye, self._eye_at = make_eye, None, 0.0
         self._make_threats, self._threats, self._threats_at = make_threats, None, 0.0
@@ -121,6 +131,10 @@ class Worker:
         """For the next start: at most limit returns in a row, and whether to go back in from the city."""
         self._orders.put(("plan", (limit, use_cards)))
 
+    def farm(self, plan):
+        """What to do at the spot, a farm.Plan. None: leave the hunting to the player."""
+        self._orders.put(("farm", plan))
+
     def know(self, trips):
         """The recorded city trips, from old to new."""
         self._orders.put(("trips", list(trips)))
@@ -129,13 +143,9 @@ class Worker:
         """Start or give up recording a city trip."""
         self._orders.put(("trip", None))
 
-    def look(self, look):
-        """The camera view to hold, a zoom.Look."""
-        self._orders.put(("look", look))
-
-    def normal_view(self):
-        """Hold nothing, and bring the normal view back even if it was changed before this app started."""
-        self._orders.put(("look", None))
+    def restore_view(self):
+        """Bring the normal view back although this run did not change it, because the app was killed while farming."""
+        self._orders.put(("restore", None))
 
     def record(self):
         self._orders.put(("record", None))
@@ -192,6 +202,7 @@ class Worker:
             self._look_for_missiles(state)
             self._hold_view(state)
             self._look_into_bag(state)
+            self._look_at_gear(state)
             if state:
                 self._work(state)
             elif self.status.mode in ("respawning", "city"):
@@ -236,40 +247,64 @@ class Worker:
                 self._bag = self._make_bag(self._mem, self._ship.address)
             items = self._bag.items()
             cards, self._worn = len(cards_in(items)), card_worn(items)
+            boxes, weapons = sum(i.count for i in items if i.number == BOX), weapons_in(items)
         except Exception as e:
             self._bag, self._bag_at, cards, self._worn = None, self._now() + LOOK_AGAIN, None, False
+            boxes = weapons = None
             if not any(what.startswith("bag:") for _, what in self.log):
                 self._note(f"bag: {e}")
-        if (cards, self._worn) != (self.status.cards, self.status.card_worn):
-            self._set(cards=cards, card_worn=self._worn)
+        s = self.status
+        if (cards, self._worn, boxes, weapons) != (s.cards, s.card_worn, s.boxes, s.weapons):
+            self._set(cards=cards, card_worn=self._worn, boxes=boxes, weapons=weapons)
+
+    def _look_at_gear(self, state):
+        """The weapons, skills in use and quick slots. Like the bag, trouble with it must not disturb a flight."""
+        if not state or self._now() < self._gear_at:
+            return
+        farming = self.status.mode in ("farming", "waiting")
+        self._gear_at = self._now() + (COUNT_FARMING if farming else COUNT)
+        try:
+            if self._gear is None:
+                self._gear = self._make_gear(self._mem, self._ship.address)
+            gear = self._gear.read()
+        except Exception as e:
+            self._gear, self._gear_at, gear = None, self._now() + (COUNT if farming else LOOK_AGAIN), None
+            if not any(what.startswith("gear:") for _, what in self.log):
+                self._note(f"gear: {e}")
+        if gear != self.status.gear:
+            self._set(gear=gear)
 
     def _hold_view(self, state):
         """Pass the wanted camera view on. In the city it is the game's own, as walking there needs it."""
         if self._zoom and self._mem and self._zoom.pid != self._mem.pid:        # another game by now
             self._zoom.close()
             self._zoom = None
-        said, city = "", state is not None and state.map in CITIES
-        if self._zoom is None and state and (self._look != NORMAL or self._normal):
+        look, city = self._wanted_view(), state is not None and state.map in CITIES
+        if self._zoom is None and state and (look != NORMAL or self._restore):
             self._zoom = self._make_zoom(self._mem.pid)
         if self._zoom:
-            if self._normal and state:
+            if self._restore and state:
                 self._zoom.reset()
-                self._normal = False
+                self._restore = False
             self._seen_at = self._now() if state else self._seen_at
             gone = city or self._now() - self._seen_at > UNSEEN
-            self._zoom.hold(NORMAL if gone else self._look, flying=state is not None and not city)
-            said = self._zoom.status
-        if self._look != NORMAL and (city or not state):
-            said = "Paused in the city." if city else "Waiting for the game."
+            self._zoom.hold(NORMAL if gone else look, flying=state is not None and not city)
+        said = self._zoom.status if self._zoom else ""
         if said != self.status.view:
             self._set(view=said)
+
+    def _wanted_view(self):
+        """Far away while firing from the ground, as everything around the gear is then in the middle."""
+        if self.status.mode == "farming" and self._job.landed:
+            return Look(distance=self._job.plan.distance)       # the angle cannot be changed there
+        return NORMAL
 
     def _take_orders(self):
         orders = []
         while not self._orders.empty():
             orders.append(self._orders.get())
         in_game = self._pad is not None and bool(self._pad.in_front())
-        # F8 and Home pressed in another program are not meant for this one. F10 always counts.
+        # F8 and Home pressed in another program are not meant for this one. End always counts.
         orders += [(name, None) for name in self._hotkeys() if in_game or name == "stop"]
         for name, value in sorted(orders, key=lambda o: o[0] == "stop"):       # stop has the last word
             if name == "ident":
@@ -286,8 +321,10 @@ class Worker:
                 self._trips = value
             elif name == "trip":
                 self._begin_learning()
-            elif name == "look":
-                self._look, self._normal = value or NORMAL, self._normal or value is None
+            elif name == "restore":
+                self._restore = True
+            elif name == "farm":
+                self._farm = value
             elif name == "plan":
                 self._plan = value
             elif name == "stop":
@@ -333,15 +370,36 @@ class Worker:
         if state.map not in CITIES and state.map != self._route.map:
             return self._set(text=f"This route is for map {self._route.map}, but you are on map {state.map}.",
                              good=False)
+        trouble = self._farm and self.status.gear and problem(self._farm, self.status.gear, self.status.weapons)
+        if trouble:                             # better now than at the end of the flight
+            return self._set(text=trouble, good=False)
         self._limit, self._death_done, self._city_done = limit, False, False
         self._note(f"training started on map {state.map}, {self.status.cards if go else 'no'} cards")
         self._set(watching=True, returns=0, going_back=go, good=None, text="Starting.")
         self._pad.bring()
         if state.hp <= 0 or state.map in CITIES:
             return                              # _work goes on from here
+        if self._farm and self._at_spot(state):
+            return                              # here, too
         if math.dist(state.pos, self._route.points[-1]) <= SAME_SPOT:
             return self._set(text="You are at your spot. Hunt as you like.")
         self._start_flight(self._route, FRONT)
+
+    def _at_spot(self, state):
+        """The height does not count, as the ground can be far below the spot."""
+        spot = self._route and self._route.points[-1]
+        return (bool(spot) and state.map == self._route.map
+                and math.hypot(state.pos[0] - spot[0], state.pos[2] - spot[2]) <= SAME_SPOT)
+
+    def _begin_farm(self):
+        self._handed_over, self._gear_at = self._now(), 0.0
+        self._job = Farm(self._farm, self._now(), self._note, lambda: self._bag)
+        self._set(mode="farming", text="Landing.", good=None)
+
+    def _leave_farm(self, why):
+        """Something else has to be done now."""
+        if self.status.mode == "farming":
+            self._finish(why, None)
 
     def _no_card(self):
         return self.status.cards == 0 and not self._worn
@@ -464,8 +522,31 @@ class Worker:
 
     def _start_flight(self, route, patience):
         self._job, self._patience = Flight(route, self._pad), patience
-        self._began = self._now()
+        self._began, self._gear_at, self._lifts, self._lift_at = self._now(), 0.0, 0, 0.0
+        self._siege_off = SiegeOff(self._now())
         self._set(mode="waiting", text="Click into the game.", good=None)
+
+    def _take_off(self, state):
+        """Fly, but first leave the ground if the gear is still on it, for example after farming was stopped."""
+        gear = self.status.gear
+        if self._now() < self._lift_at or state.phase not in (FLYING, LANDED):
+            return self._set(text="Taking off.")
+        if not (gear and gear.on_ground):
+            return self._set(mode="flying")
+        self._set(text="Taking off.")
+        try:
+            if not self._siege_off.step(gear, self._pad, self._now()):
+                return
+            if self._lifts >= LIFTS:
+                raise Stopped("The gear does not take off.")
+            self._lifts, self._lift_at = self._lifts + 1, self._now() + 1.5
+            self._pad.tap(KEY_C)
+        except GameError:
+            pass                                # the window went to the back just now; there is another try
+        except Stopped as e:                    # nor will it later, so do not look as if something was going on
+            self._finish(str(e), False)
+            self._pad.beep()
+            self._set(watching=False, going_back=False, text=str(e), good=False)
 
     def _finish(self, text, good, centre=False):
         """End whatever is going on, with everything released."""
@@ -486,6 +567,11 @@ class Worker:
             self._note(text)
             if isinstance(job, CityTrip) and good is False and self._pad:
                 self._pad.beep()
+        if isinstance(job, Farm):               # its time counts as hunting, from when it began
+            self._note(f"farming ended after {self._now() - self._handed_over:.0f} s, "
+                       f"{job.boxes_used} ammo boxes used, {job.unlocks} times another target: {text}")
+            if self._pad and self._pad.in_front():
+                self._pad.cursor(0, 0)          # otherwise a ship still in the air would go on turning
         if self.status.mode != "idle":
             self._set(mode="idle", text=text, good=good)
 
@@ -525,6 +611,7 @@ class Worker:
         if self._mem:
             self._mem.close()
         self._mem = self._ship = self._pad = self._camera = self._threats = self._eye = self._bag = None
+        self._gear, self._gear_at = None, 0.0
         self._retry_at, self._camera_at, self._threats_at, self._eye_at = self._now() + RETRY, 0.0, 0.0, 0.0
         self._bag_at = 0.0
         self._set(connected=False, game=why, state=None)
@@ -537,11 +624,14 @@ class Worker:
     def _work(self, state):
         if state.hp > 0:
             self._death_done = False
-        if self.status.watching and is_dead(state) and not self._death_done and self.status.mode in ("idle", "waiting"):
+        if self.status.watching and is_dead(state) and not self._death_done \
+                and self.status.mode in ("idle", "waiting", "farming"):
+            self._leave_farm("The gear died.")
             self._begin_return(state)
         if state.map not in CITIES:
             self._city_done = False
-        elif not self._city_done and self.status.mode in ("idle", "waiting"):
+        elif not self._city_done and self.status.mode in ("idle", "waiting", "farming"):
+            self._leave_farm("Pushed to the city.")
             if self.status.going_back and not self._no_card():
                 self._begin_city(state)
             elif self.status.watching or self.status.going_back:
@@ -553,6 +643,9 @@ class Worker:
                     and self._now() <= until):
                 self._note("the ship is back, flying on")
                 self._start_flight(route, float("inf"))
+        if (self._farm and self.status.watching and self.status.mode == "idle" and state.hp > 0
+                and self._at_spot(state)):
+            self._begin_farm()
         mode = self.status.mode
         if mode == "city":
             self._city(state)
@@ -572,7 +665,7 @@ class Worker:
             self._set(text=f"{self._job.length:,.0f} m so far. Press F8 at your spot.")
         elif mode == "waiting":
             if self._pad.in_front():
-                self._set(mode="flying")
+                self._take_off(state)
             elif self._now() - self._began > self._patience:
                 self._finish("The game window never came to the front.", False)
         elif mode == "flying":
@@ -582,8 +675,21 @@ class Worker:
                 return self._finish(str(e), e.arrived)
             except GameError as e:
                 return self._finish(str(e), False)
-            if self._job.circling:
+            if self._job.circling and self._farm and self.status.watching:
+                self._finish("Arrived.", True)
+                self._begin_farm()
+            elif self._job.circling:
                 self._set(text="Flying a small circle. Move the mouse to take over.", good=True)
             else:
                 self._set(text=f"{self._job.way:,.0f} of {self._job.route.length:,.0f} m, "
                                f"{self._job.off:.0f} m off the route.")
+        elif mode == "farming":
+            try:
+                if state.map != self._route.map:
+                    raise Stopped(f"You are on map {state.map} now, so farming stopped.")
+                text = self._job.step(state, self.status.gear, self.status.boxes, self._pad, self._now(),
+                                      self.status.weapons)
+                view = self.status.view
+                self._set(text=text if view in ("", CHANGED, SEARCHING) else f"{text} {view}")
+            except (Stopped, GameError) as e:
+                self._end_training(str(e))

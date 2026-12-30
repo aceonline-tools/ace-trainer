@@ -83,7 +83,7 @@
    "state": {
     "offset": 216,
     "type": "u32",
-    "note": "0 flying, 3 dead, 5 on the ground (city)"
+    "note": "0 flying, 3 dead, 4 landing, 5 on the ground (city; elsewhere only for a moment), 6 taking off. An A-gear on the ground has 0, see in_air"
    },
    "store": {
     "offset": 2824,
@@ -128,6 +128,30 @@
    "map_number": {
     "offset": 3428,
     "type": "u16"
+   },
+   "skills": {
+    "offset": 7320,
+    "type": "pointer CSkill"
+   },
+   "weapon_1": {
+    "offset": 7464,
+    "type": "pointer CWeaponItemInfo",
+    "note": "fired with the left button; 0 if none"
+   },
+   "weapon_2": {
+    "offset": 7472,
+    "type": "pointer CWeaponItemInfo",
+    "note": "right button"
+   },
+   "in_air": {
+    "offset": 3794,
+    "type": "u8",
+    "note": "1 in the air, 0 on the ground"
+   },
+   "target": {
+    "offset": 3768,
+    "type": "pointer CMonsterData",
+    "note": "the mob that is locked on, 0 if none; stays until it is dead or Shift is pressed. The same at 3776, a moment later"
    }
   },
   "CCamera": {
@@ -273,6 +297,14 @@
    "interface": {
     "offset": 32,
     "type": "pointer CINFInterface"
+   },
+   "quick_slots": {
+    "offset": 360,
+    "type": "pointer CINFGameMainQSlot"
+   },
+   "skill_icons": {
+    "offset": 456,
+    "type": "pointer CINFSkill"
    }
   },
   "CINFInterface": {
@@ -421,6 +453,120 @@
     "type": "float[3]"
    },
    "note": "every shot in the air is in a list below one plain CWeapon, whose pointer is in the first 2048 bytes of CSceneData; missiles are CWeaponMissileData and CWeaponRocketData"
+  },
+  "CWeaponItemInfo": {
+   "item": {
+    "offset": 80,
+    "type": "pointer CItemInfo",
+    "note": "its count is the shots left"
+   },
+   "fire_left": {
+    "offset": 104,
+    "type": "double",
+    "note": "seconds of fire until it overheats, back to full in 10 s; 0 for a weapon without heat"
+   }
+  },
+  "CSkill": {
+   "skills": {
+    "offset": 8,
+    "type": "std::map of CSkillInfo"
+   },
+   "in_use": {
+    "offset": 48,
+    "type": "std::vector of CSkillInfo",
+    "note": "other buffs, not the player's own skills; see in_use of CSkillInfo"
+   }
+  },
+  "CSkillInfo": {
+   "number": {
+    "offset": 24,
+    "type": "u32",
+    "note": "last digit is the level; without it the number that is on the quick slots"
+   },
+   "item_record": {
+    "offset": 32,
+    "type": "pointer"
+   },
+   "rest": {
+    "offset": 88,
+    "type": "double",
+    "note": "ms until it can be used again"
+   },
+   "step": {
+    "offset": 120,
+    "type": "i32",
+    "note": "4 in use, 5 cooling down, 6 ready again, 0 not used yet"
+   },
+   "in_use": {
+    "offset": 124,
+    "type": "u8"
+   }
+  },
+  "CINFGameMainQSlot": {
+   "slots": {
+    "offset": 88,
+    "type": "u32[50], one every 80 bytes",
+    "note": "item number, or skill number without level; 5 pages of 10"
+   },
+   "page": {
+    "offset": 4172,
+    "type": "i32",
+    "note": "0 to 4, Tab goes to the next"
+   }
+  },
+  "CMonsterData": {
+   "position": {
+    "offset": 48,
+    "type": "f32[3]"
+   },
+   "hp": {
+    "offset": 3172,
+    "type": "i32",
+    "note": "what it has left"
+   },
+   "kind": {
+    "offset": 3176,
+    "type": "u32",
+    "note": "number of the kind of mob"
+   },
+   "hp_max": {
+    "offset": 3216,
+    "type": "i32"
+   }
+  },
+  "CINFSkill": {
+   "item_icons": {
+    "offset": 88,
+    "type": "std::vector of pointers to icon records",
+    "note": "items in use; the two sockets of the pet are on while they are in it: 7032510 auto skills, 7032500 auto supplies"
+   }
+  },
+  "icon_record": {
+   "item_record": {
+    "offset": 0,
+    "type": "pointer"
+   },
+   "number": {
+    "offset": 8,
+    "type": "u32",
+    "note": "item number"
+   }
+  },
+  "item_record": {
+   "number": {
+    "offset": 0,
+    "type": "u32"
+   },
+   "range": {
+    "offset": 106,
+    "type": "u16",
+    "note": "metres; the real reach is longer with skills and enchants (1100 in the record, hits up to about 2200)"
+   },
+   "place": {
+    "offset": 108,
+    "type": "u8",
+    "note": "where it is worn: 2 left weapon, 4 right weapon, 99 nowhere"
+   }
   }
  }
 }

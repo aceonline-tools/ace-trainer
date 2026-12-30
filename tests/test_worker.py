@@ -30,11 +30,12 @@ class Threats:
 class Rig:
     """A worker and a fake game that share one clock."""
 
-    def __init__(self, **game):
-        self.game, self.mem, self.problem, self.tries = FakeGame(**game), Memory(), None, 0
+    def __init__(self, fake=FakeGame, **game):
+        self.game, self.mem, self.problem, self.tries = fake(**game), Memory(), None, 0
         self.gone, self.address, self.threats = False, 0x5000, Threats()
         self.worker = Worker(self.connect, lambda pid: self.game, self.game.hotkeys, now=lambda: self.game.t,
-                             make_threats=lambda mem, address: self.threats)
+                             make_threats=lambda mem, address: self.threats,
+                             **({"make_gear": lambda mem, address: self.game} if hasattr(self.game, "gear") else {}))
         self.worker.set_ident(6165)
 
     def connect(self, ident):

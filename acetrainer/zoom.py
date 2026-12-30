@@ -31,6 +31,7 @@ BEHIND = 1000                           # metres behind the real camera in which
 RIG = 300                               # the game shortens this to 60 in flight; large = steadier angle
 SLOW, FAST = 0.1, 0.004                 # seconds between looks; the angle must beat every picture the game draws
 SEARCH_AGAIN = 10.0
+CHANGED, SEARCHING = "The view is changed.", "Looking for the camera..."      # Zoom.status when all is well
 FOUGHT = 3.0                            # seconds of being undone after which it gives up
 
 
@@ -207,7 +208,7 @@ class Zoom:
         if self._camera is None:
             if self._now() < self._search_at:
                 return False
-            self.status = "Looking for the camera..."
+            self.status = SEARCHING
             if self._mem is None:
                 self._mem = self._make_memory(self.pid)
             self._camera = self._find()
@@ -232,7 +233,7 @@ class Zoom:
         blob = self._mem.read(self._camera, SIZE)
         if blob[:8] != self._vtable:            # replaced; the same place in the game's list has the new one
             self._camera, self._rig_at, self._written = None, None, {}
-            return "Looking for the camera..."
+            return SEARCHING
         lens = read_lens(blob)
         if lens is None:                        # just being changed by the game
             return self.status
@@ -250,7 +251,7 @@ class Zoom:
         said = self._tilt(blob, look.angle, flying)
         self._held = ({name for name, value in zip(("fov", "distance"), look) if value is not None}
                       | self._held & {"angle"})
-        return said or ("" if look == NORMAL else "The view is changed.")
+        return said or ("" if look == NORMAL else CHANGED)
 
     def _check_undone(self, blob, wanted):
         """Give up if the game keeps putting its own values back, instead of fighting it."""

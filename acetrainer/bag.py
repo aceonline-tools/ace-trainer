@@ -1,4 +1,6 @@
-"""What is in the bag, where its window is, and using an access card. Only reads the game; the pad does the clicking.
+"""What is in the bag, where its window is, and using an access card or putting on a weapon.
+
+Only reads the game; the pad does the clicking.
 
 Places in memory were measured on the live client on 2026-12-29 (spike/bag.py) and fit the 4.6 source: the ship points to
 its store, which has maps of items; an item knows its cell, the bag window its corner, and its scroll bar the rows.
@@ -20,6 +22,8 @@ MAIN_SLOT = 0x1026A00                   # in the exe: pointer to the game's wind
 SHIP_STORE = 2824                       # in the ship: pointer to the store
 MAPS = 56, 72                           # in the store: std::map, both of all items
 UID, NUM, INFO, WEAR, COUNT, CELL, ITEM_SIZE = 16, 24, 32, 57, 64, 72, 80      # in an item
+INFO_PLACE = 108                        # in what INFO points to: u8, the place it is worn at; 99: none
+WEAPON_PLACES = 2, 4                    # such places: of what the left and the right button fire
 SHOWN, CORNER = 88, 92                  # in the bag window
 BAR_CORNER, ROWS, STEP = 104, 128, 140  # in its scroll bar: place on the screen, rows in view, rows scrolled
 
@@ -31,7 +35,7 @@ ALL, STARS = 7, 5                       # rows in view: on the tab with everythi
 CARD = "vào map cho phép auto"          # in the name of every access card, whatever its duration
 
 OPENS = 3                               # tries to open the bag; the last begins with Esc, in case a chat takes the I key
-CLICKS = 3                              # double clicks on a card
+CLICKS = 3                              # double clicks on an item
 TURNS = 40                              # turns of the wheel
 SEARCH = 60.0                           # seconds to find the bag window
 I, ESC = 0x17, 0x01
@@ -43,7 +47,8 @@ class Item(NamedTuple):
     cell: int
     worn: bool
     name: str
-    count: int = 1
+    count: int = 1                          # for a weapon its shots
+    place: int = 99                         # where it is worn, if it can be
 
 
 class Window(NamedTuple):
@@ -74,6 +79,12 @@ def cards_in(items):
     return sorted((i for i in items if not i.worn and i.cell >= FIRST and CARD in i.name.casefold()), key=lambda i: i.cell)
 
 
+def weapons_in(items):
+    """The weapons that could be put on, from the first cell on."""
+    return tuple(sorted((i for i in items if not i.worn and i.cell >= FIRST and i.place in WEAPON_PLACES),
+                        key=lambda i: i.cell))
+
+
 def card_worn(items):
     """A worn card takes no cell of the bag. Its time runs only while it is worn."""
     return any((i.worn or i.cell < FIRST) and CARD in i.name.casefold() for i in items)
@@ -101,7 +112,7 @@ def tree(mem, at):
 
 class Bag:
     def __init__(self, mem, ship):
-        self.mem, self._names = mem, {}
+        self.mem, self._kinds = mem, {}
         self._base, self._size = mem.module()
         self._vtable = self._window = self._bar = None
         self._search, self._found = None, []
@@ -126,17 +137,19 @@ class Bag:
                     continue
                 number, info = struct.unpack_from("<I4xQ", blob, NUM)
                 uid = struct.unpack_from("<Q", blob, UID)[0]
+                name, place = self._kind(number, info)
                 found[uid] = Item(uid, number, struct.unpack_from("<i", blob, CELL)[0], blob[WEAR] != 0,
-                                  self._name(number, info), struct.unpack_from("<i", blob, COUNT)[0])
+                                  name, struct.unpack_from("<i", blob, COUNT)[0], place)
         if not found:
             raise GameError("The bag cannot be read.")
         return list(found.values())
 
-    def _name(self, number, info):
-        if number not in self._names and _is_address(info):
-            parts = re.split(rb"[\x00-\x1f]+", self.mem.read(info, 256))
-            self._names[number] = clean(max(parts, key=len))
-        return self._names.get(number, "")
+    def _kind(self, number, info):
+        """(name, place it is worn at) of all items with this number."""
+        if number not in self._kinds and _is_address(info):
+            blob = self.mem.read(info, 256)
+            self._kinds[number] = clean(max(re.split(rb"[\x00-\x1f]+", blob), key=len)), blob[INFO_PLACE]
+        return self._kinds.get(number, ("", 99))
 
     # the window
     def window(self):
@@ -193,16 +206,28 @@ class Bag:
         time.sleep(2)                           # not again at once
 
 
-class UseCard:
-    """Opens the bag, scrolls to an access card in whatever cell it is, double-clicks it, and looks whether it worked.
+class _Use:
+    """Opens the bag, scrolls to an item in whatever cell it is, double-clicks it, and looks whether it worked.
 
-    step() gives None while busy, then "used", "worn" (one is running already), "none" (no card left) or "failed".
+    step() gives None while busy, then "used", "worn" (it is already), "none" (not in the bag) or "failed".
     Raises GameError if the bag cannot be read.
     """
 
+    def _worn(self, items):
+        """True if there is nothing to do."""
+        raise NotImplementedError
+
+    def _wanted(self, items):
+        """The items it may be, the best first."""
+        raise NotImplementedError
+
+    def _missed(self, before, items):
+        """An item that the double click hit instead, or None."""
+        raise NotImplementedError
+
     def __init__(self, bag, now, note):
         self.bag, self.note, self.due, self.until = bag, note, now + 0.5, now + SEARCH
-        self.doing, self.card, self.result = self._open, None, None
+        self.doing, self.found, self.result = self._open, None, None
         self.opens = self.clicks = self.turns = 0
 
     def step(self, pad, now):
@@ -213,9 +238,9 @@ class UseCard:
 
     def _open(self, pad, now):
         items = self.bag.items()
-        if card_worn(items):
+        if self._worn(items):
             return self._end(now, "worn")
-        if not cards_in(items):
+        if not self._wanted(items):
             return self._end(now, "none")
         window = self.bag.window()
         if window is None:
@@ -238,32 +263,32 @@ class UseCard:
         self._wait(now, 1.5, self._open)
 
     def _go(self, pad, now):
-        """Scroll until the first card is in view, then click it."""
+        """Scroll until the item is in view, then click it."""
         items = self.bag.items()
-        window, cards = self.bag.window(), cards_in(items)
-        if not cards:
+        window, wanted = self.bag.window(), self._wanted(items)
+        if not wanted:
             return self._end(now, "none")
         if not window or not window.shown:
             return self._wait(now, 0.5, self._open)
-        card, size = cards[0], pad.size()
+        item, size = wanted[0], pad.size()
         if not size:
             raise GameError("The game window is not in front any more.")
-        spot = window.spot(card.cell)
+        spot = window.spot(item.cell)
         if spot is None:
             if self.turns >= TURNS:
                 self.note("the bag does not scroll")
                 return self._end(now, "failed")
             self.turns += 1
             self._point(pad, size, (window.x + 185, window.y + 400))
-            pad.wheel(1 if (card.cell - FIRST) // ACROSS < window.step else -1)
+            pad.wheel(1 if (item.cell - FIRST) // ACROSS < window.step else -1)
             return self._wait(now, 0.15, self._go)
         if not (0 < spot[0] < size[0] and 0 < spot[1] < size[1]):
             raise GameError("The bag window sticks out of the game window. Move it so that all cells can be seen.")
-        if (card, window) != self.card:         # seen twice in the same place, so nothing is moving
-            self.card = card, window
+        if (item.uid, item.cell, window) != self.found:     # seen twice in the same place, so nothing is moving
+            self.found = item.uid, item.cell, window
             return self._wait(now, 0.3, self._go)
         self.clicks, self.before = self.clicks + 1, items
-        self.note(f"{card.name}, cell {card.cell - FIRST + 1}, number {card.uid}, {len(cards)} in the bag")
+        self.note(f"{item.name}, cell {item.cell - FIRST + 1}, number {item.uid}, {len(wanted)} in the bag")
         pad.click(spot[0] / size[0], spot[1] / size[1])
         self._wait(now, 0.1, self._again)
 
@@ -273,8 +298,8 @@ class UseCard:
         time.sleep(0.04)                        # the game first has to see the cursor there
 
     def _again(self, pad, now):
-        card, window = self.card
-        spot, size = window.spot(card.cell), pad.size()
+        _, cell, window = self.found
+        spot, size = window.spot(cell), pad.size()
         if size:
             pad.click(spot[0] / size[0], spot[1] / size[1])
         self.sure = now + 4
@@ -282,16 +307,15 @@ class UseCard:
 
     def _check(self, pad, now):
         items = self.bag.items()
-        now_is = next((i for i in items if i.uid == self.card[0].uid), None)
-        if card_worn(items) or now_is not in cards_in(items):
-            self.note(f"the card is now {'gone' if now_is is None else 'worn' if now_is.worn else 'elsewhere'}")
+        item = next((i for i in items if i.uid == self.found[0]), None)
+        if self._worn(items) or item not in self._wanted(items):
+            self.note(f"it is now {'gone' if item is None else 'worn' if item.worn else 'elsewhere'}")
             return self._end(now, "used")
-        kept = {(i.uid, i.worn, i.count) for i in items}
-        other = next((i for i in self.before if (i.uid, i.worn, i.count) not in kept), None)
+        other = self._missed(self.before, items)
         if other:                               # the cells are not where they should be: never click a second time
-            raise GameError(f"The double click hit another item ({other.name}) instead of the access card.")
+            raise GameError(f"The double click hit another item ({other.name}) instead of {item.name}.")
         if now > self.sure:
-            self.note(f"double click {self.clicks}: the card is still there")
+            self.note(f"double click {self.clicks}: it is still there")
             if self.clicks >= CLICKS:
                 return self._end(now, "failed")
             self._wait(now, 0.0, self._go)
@@ -308,3 +332,36 @@ class UseCard:
         pad.tap(I if self.closes else ESC)
         self.closes += 1
         self._wait(now, 1.0, self._close)
+
+
+class UseCard(_Use):
+    """An access card."""
+
+    def _worn(self, items):
+        return card_worn(items)
+
+    def _wanted(self, items):
+        return cards_in(items)
+
+    def _missed(self, before, items):
+        kept = {(i.uid, i.worn, i.count) for i in items}
+        return next((i for i in before if (i.uid, i.worn, i.count) not in kept), None)
+
+
+class Wear(_Use):
+    """The weapon with this uid. What is worn at its place goes into the bag."""
+
+    def __init__(self, uid, *more):
+        super().__init__(*more)
+        self.uid = uid
+
+    def _worn(self, items):
+        return any(i.uid == self.uid and i.worn for i in items)
+
+    def _wanted(self, items):
+        return [i for i in items if i.uid == self.uid and not i.worn and i.cell >= FIRST]
+
+    def _missed(self, before, items):
+        """By what is worn only, as the pet may use something from the bag at any time."""
+        worn, item = {i.uid: i.worn for i in items}, next(i for i in items if i.uid == self.uid)
+        return next((i for i in before if i.place != item.place and worn.get(i.uid, i.worn) != i.worn), None)

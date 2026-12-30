@@ -307,10 +307,10 @@ class InTheWorkerTest(unittest.TestCase):
         rig.run(1)
         self.assertEqual(made, [])
         look = Look(fov=100, angle=80)
-        rig.worker.look(look)
+        rig.worker._wanted_view = lambda: look
         self.assertEqual((rig.run(0.1).view, made[0].last), ("The view is changed.", (look, True)))
         home, rig.game.map = rig.game.map, CITY
-        self.assertEqual((rig.run(0.1).view, made[0].last), ("Paused in the city.", (NORMAL, False)))
+        self.assertEqual((rig.run(0.1).view, made[0].last), ("The view is changed.", (NORMAL, False)))
         rig.game.map = home
         rig.run(0.1)
         self.assertEqual(made[0].last, (look, True))
@@ -318,17 +318,18 @@ class InTheWorkerTest(unittest.TestCase):
         rig.problem = game.GameError("Waiting for the game.")
         rig.run(0.2)
         self.assertEqual(made[0].last, (look, False))               # a moment without the ship, as after a respawn
-        self.assertEqual((rig.run(UNSEEN + 1).view, made[0].last), ("Waiting for the game.", (NORMAL, False)))
+        self.assertEqual((rig.run(UNSEEN + 1).view, made[0].last), ("The view is changed.", (NORMAL, False)))
         rig.gone, rig.problem, rig.mem.pid = False, None, 8         # the game was started again
         rig.run(3)
         self.assertEqual((made[0].closed, len(made), made[1].pid, made[1].last), (True, 2, 8, (look, True)))
-        rig.worker.normal_view()
+        rig.worker._wanted_view = lambda: NORMAL
+        rig.worker.restore_view()
         rig.run(0.1)
         self.assertEqual((made[1].resets, made[1].last), (1, (NORMAL, True)))
 
     def test_not_with_anti_cheat(self):
         rig, made = self.rig()
-        rig.worker.look(Look(fov=100))
+        rig.worker._wanted_view = lambda: Look(fov=100)
         rig.run(0.2)
         rig.gone, rig.problem = True, game.AntiCheatActive("Off.")
         rig.run(3)
@@ -341,7 +342,7 @@ class InTheWorkerTest(unittest.TestCase):
         rig, made = self.rig()
         rig.worker.choose(CANYON, [CANYON])
         rig.run(0.2)
-        rig.worker.look(Look(distance=5000))
+        rig.worker._wanted_view = lambda: Look(distance=5000)
         rig.worker.start()
         self.assertTrue(rig.run(90, until=lambda s: s.good).good)
         self.assertEqual(made[0].last, (Look(distance=5000), True))

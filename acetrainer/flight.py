@@ -24,6 +24,12 @@ class Stopped(Exception):
         self.arrived = arrived
 
 
+def circle(pilot, state, down=0.0):
+    """The Command that keeps a ship in a small level circle, or takes it down in one. down: metres for each one ahead."""
+    level = unit((state.dir[0], -down * math.hypot(state.dir[0], state.dir[2]), state.dir[2])) or state.dir
+    return Command(CIRCLE, pilot.steer(state.dir, state.up, level).y, True)
+
+
 class Flight:
     def __init__(self, route, pad):
         self.route, self.pad, self.pilot = route, pad, Pilot()
@@ -40,7 +46,7 @@ class Flight:
                 self._begin(state, now)
             if not self.circling:
                 self._progress(state, now)
-            command = self._circle(state) if self.circling else self._follow(state)
+            command = circle(self.pilot, state) if self.circling else self._follow(state)
             self.pad.cursor(command.x, command.y)
             self.pad.hold(KEY_S, command.brake)
             if not self.circling:
@@ -96,7 +102,3 @@ class Flight:
         target = self.route.at(self.way + AHEAD + max(0.0, min(SLIDE, self.off - 100)))
         wanted = unit([t - p for t, p in zip(target, state.pos)]) or state.dir
         return self.pilot.steer(state.dir, state.up, wanted)
-
-    def _circle(self, state):
-        level = unit((state.dir[0], 0.0, state.dir[2])) or state.dir
-        return Command(CIRCLE, self.pilot.steer(state.dir, state.up, level).y, True)

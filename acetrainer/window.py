@@ -14,12 +14,13 @@ from PySide6.QtWidgets import (
     QPushButton, QSpinBox, QTabWidget, QVBoxLayout, QWidget,
 )
 
-from acetrainer.camera_tab import SLIDER_STYLE, CameraTab
+from acetrainer.farm_fields import FarmFields
 from acetrainer.overlay import PLACES, Labels, Overlay
 from acetrainer.route import Store
 from acetrainer.streets import CITIES, TripStore
+from acetrainer.zoom import CHANGED
 
-VERSION = "0.9.7"
+VERSION = "0.11.0"
 ACCENT = "#4f46e5"
 GOOD, WAIT, BAD, QUIET = "#16a34a", "#d97706", "#e11d48", "#808080"      # readable on light and dark
 LINGER = 100            # refreshes (10 s) a result stays above the game when nothing is going on
@@ -38,7 +39,7 @@ QPushButton#main[start="true"]:disabled {{ background: rgba(128, 128, 128, 60); 
                                            color: {QUIET}; }}
 QPushButton#step {{ border: none; border-radius: 6px; padding: 0; text-align: left; }}
 QPushButton#step:hover, QPushButton#step:focus {{ background: rgba(128, 128, 128, 30); }}
-""" + SLIDER_STYLE.format(accent=ACCENT)
+"""
 
 
 def data_folder():
@@ -51,6 +52,10 @@ def report_text(status, report, log=(), walk=()):
     if status.state:
         s = status.state
         lines.append(f"Ship: position {[round(v) for v in s.pos]}, map {s.map}, HP {s.hp:.0f}/{s.hp_max}, state {s.phase}")
+    if status.gear:
+        gear = status.gear
+        lines.append(f"Gear: {gear.weapons}, in use {sorted(gear.using)}, quick slots {[n for n in gear.slots if n]}, "
+                     f"page {gear.page + 1}, {status.boxes} ammo boxes")
     if status.view:
         lines.append(f"Camera view: {status.view}")
     lines += [f"{at - log[0][0]:7.1f} s  {what}" for at, what in log]
@@ -80,7 +85,7 @@ def headline(s):
         return ("At your spot", GOOD) if s.good else ("Flying to your spot", GOOD)
     return {"recording": ("Recording the route", ACCENT), "learning": ("Recording the city trip", ACCENT),
             "respawning": ("Respawning", WAIT), "city": ("Going back in from the city", GOOD),
-            "waiting": ("Click into the game", WAIT)}.get(
+            "farming": ("Farming", GOOD), "waiting": ("Click into the game", WAIT)}.get(
                 s.mode, ("Training is on", GOOD) if s.watching or s.going_back else ("Ready", QUIET))
 
 
@@ -118,6 +123,9 @@ class Page(QWidget):
         return QSize(0, self.room)
 
     sizeHint = minimumSizeHint
+
+    def hasHeightForWidth(self):
+        return False                    # else Windows keeps the window high enough for the tab that is not shown
 
 
 class Step(QWidget):
@@ -187,7 +195,6 @@ class Window(QWidget):
         self.resize(480, 480)
         self.tabs = QTabWidget()
         self.tabs.addTab(self._train_tab(), "Train")
-        self.tabs.addTab(self._camera_tab(), "Camera")
         self.tabs.addTab(self._setup_tab(), "Setup")
         self.copy = QPushButton("Copy report")
         self.copy.setToolTip("Copies what happened, to send when something went wrong. No name or ID.")
@@ -202,7 +209,10 @@ class Window(QWidget):
         self.limit.setValue(settings["returns"] if isinstance(settings.get("returns"), int) else 3)
         self.use.setChecked(settings.get("use cards") is not False)
         self.place.setCurrentText(settings["overlay"] if settings.get("overlay") in PLACES else "Top centre")
-        self.camera.set_values(settings.get("camera"))
+        self.view_changed = settings.get("view changed") is True        # still True: the app was killed meanwhile
+        if self.view_changed:
+            worker.restore_view()
+        self.farm.set_values(settings.get("farm"))
         self._show_routes(settings.get("route"))
         self._show_trips()
         self.ident.setText(str(settings.get("id") or ""))
@@ -212,8 +222,8 @@ class Window(QWidget):
         self.limit.valueChanged.connect(self._plan)
         self.use.toggled.connect(self._plan)
         self.place.currentIndexChanged.connect(self._save_settings)
-        self.camera.changed.connect(self._look)
-        self.camera.normal.clicked.connect(self._normal_view)
+        self.farm.changed.connect(self._plan)
+        self.farm.resized.connect(self._fit)
         self.main.clicked.connect(lambda: self.action())
         self.record.clicked.connect(worker.record)
         self.rename.clicked.connect(self._rename)
@@ -222,7 +232,6 @@ class Window(QWidget):
         for number, step in enumerate(self.steps):
             step.line.clicked.connect(lambda _=False, n=number: self._open_step(n))
         self._plan()
-        self._look()
         self._ident_entered()
         self.timer = QTimer(self)
         self.timer.timeout.connect(self.refresh)
@@ -231,7 +240,7 @@ class Window(QWidget):
         self.quick.timeout.connect(self.follow)
         self.quick.start(30)
         self.refresh()
-        self.tabs.setCurrentIndex(0 if self._ready() else 2)
+        self.tabs.setCurrentIndex(0 if self._ready() else 1)
         self.tabs.currentChanged.connect(self._fit)
 
     # the parts of the window
@@ -275,6 +284,7 @@ class Window(QWidget):
         form.setFieldGrowthPolicy(QFormLayout.FieldGrowthPolicy.AllNonFixedFieldsGrow)
         form.addRow("Route", self.routes)
         form.addRow("", self.length)
+        self.farm = FarmFields(form, WAIT)
         form.addRow("Access cards", self.use)
         form.addRow("", self.use_note)
         form.addRow("Stop after", row(self.limit))
@@ -325,29 +335,6 @@ class Window(QWidget):
         box.addStretch(1)
         return page
 
-    def _camera_tab(self):
-        self.camera, self.view = CameraTab(), label()
-        about = label("Changes only how the game draws its picture. Comes on by itself in the game, and pauses in the cities.")
-        about.setToolTip("The rest of the app only reads the game's memory. This writes a few numbers of its camera.")
-        page = Page()
-        box = QVBoxLayout(page)
-        box.setContentsMargins(16, 16, 16, 16)
-        box.setSpacing(12)
-        for widget in (self.camera, self.view, about):
-            box.addWidget(widget)
-        box.addStretch(1)
-        self.view.setMinimumHeight(self.view.fontMetrics().height() * 2 + 4)        # so the window does not jump
-        self.view.setAlignment(Qt.AlignmentFlag.AlignTop)
-        return page
-
-    def _look(self):
-        self.worker.look(self.camera.look())
-        self._save_settings()
-
-    def _normal_view(self):
-        self.camera.untick()
-        self.worker.normal_view()
-
     def _fit(self, *_):
         """Make the window as high as the open tab and step need."""
         for n in range(self.tabs.count()):
@@ -361,6 +348,10 @@ class Window(QWidget):
         self.layout().invalidate()
         self.layout().activate()
         self.resize(self.width(), self.minimumSizeHint().height())
+        room, frame = self.screen().availableGeometry(), self.frameGeometry()
+        below = frame.bottom() + self.minimumSizeHint().height() - self.height() - room.bottom()
+        if self.isVisible() and below > 0:      # it grew past the taskbar
+            self.move(self.x(), max(room.top(), self.y() - below))
 
     def showEvent(self, event):
         super().showEvent(event)
@@ -387,7 +378,7 @@ class Window(QWidget):
         route = self.routes.currentData()
         settings = {"id": int(self.ident.text() or 0), "route": route.path.name if route else None,
                     "returns": self.limit.value(), "use cards": self.use.isChecked(), "overlay": self.place.currentText(),
-                    "camera": self.camera.values()}
+                    "view changed": self.view_changed, "farm": self.farm.values()}
         try:
             self.settings_file.parent.mkdir(parents=True, exist_ok=True)
             self.settings_file.write_text(json.dumps(settings), "utf-8")
@@ -396,6 +387,7 @@ class Window(QWidget):
 
     def _plan(self, *_):
         self.worker.plan(self.limit.value(), self.use.isChecked())
+        self.worker.farm(self.farm.plan())
         self._save_settings()
 
     def _ident_entered(self):
@@ -490,7 +482,8 @@ class Window(QWidget):
                 head, colour, text = "Not set up yet", QUIET, "Next: record a route to your spot."
         self.head.setText(head)
         self.dot.setStyleSheet(f"font-size: 14px; color: {colour}")
-        self.text.setText(text or "Start flies to your spot. If the gear dies, it comes back by itself.")
+        self.text.setText(text or ("Start flies to your spot, lands and fires." if self.farm.on.isChecked()
+                                   else "Start flies to your spot.") + " If the gear dies, it comes back by itself.")
         facts = []
         if training:
             facts.append(f"Deaths {s.returns} of {self.limit.value()}")
@@ -501,7 +494,9 @@ class Window(QWidget):
         self._show_main(s, idle, training)
         self._show_fields(s, idle, training)
         self._show_steps(s, idle, training)
-        self.view.setText(s.view)
+        if s.view == CHANGED and not self.view_changed:
+            self.view_changed = True
+            self._save_settings()
         self._show_over(s, idle, training, head, colour, text, facts)
 
     def _collect(self):
@@ -521,7 +516,7 @@ class Window(QWidget):
         elif s.mode == "learning":
             text, self.action = "Give up   F7", self.worker.learn
         elif training or not idle:
-            text, self.action = "Stop   F10", self.worker.stop
+            text, self.action = "Stop   End", self.worker.stop
         else:
             text, self.action = "Start   Home", self.worker.start
         start = self.action == self.worker.start
@@ -539,6 +534,7 @@ class Window(QWidget):
         self.ident.setEnabled(free)
         self.limit.setEnabled(free)
         self.use.setEnabled(free and trips)
+        self.farm.show_state(s, free)
         count = ("Found in the bag by themselves, in any cell." if not s.connected
                  else "The bag cannot be read, so cards cannot be used." if s.cards is None
                  else f"{s.cards} in the bag, in any cell." if s.cards else "None in the bag.")
@@ -579,7 +575,7 @@ class Window(QWidget):
         busy = training or not idle or self.quiet_for <= LINGER and bool(text)
         alarm = missile_text(s.missiles) if self.worker.marks() is None else ""     # else they are at the arrows
         area = self.worker.area() if (busy or alarm) and self.place.currentIndex() else None
-        key = {"recording": "F8 saves", "learning": "F7 gives up"}.get(s.mode, "F10 stops" if training or not idle
+        key = {"recording": "F8 saves", "learning": "F7 gives up"}.get(s.mode, "End stops" if training or not idle
                                                                        else "Home starts")
         said = (head, colour, text, "     ".join(facts + [key])) if busy else ("", colour, "", "")
         self.over.show_over(area, self.place.currentText(), *said, alarm, s.missiles[0].away if s.missiles else 0.0)
@@ -594,7 +590,9 @@ class Window(QWidget):
         self.quick.stop()
         self.over.close()
         self.labels.close()
-        self.worker.close()
+        self.worker.close()                     # brings the normal view back
+        self.view_changed = False
+        self._save_settings()
         super().closeEvent(event)
 
 

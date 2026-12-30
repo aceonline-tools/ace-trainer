@@ -13,9 +13,9 @@ only for access cards. After that, only the Train tab and one button.
 | F7 | Records a city trip, or gives it up |
 | F8 | Starts recording a route, and saves it |
 | Home | Start (F9 opens the game's settings) |
-| F10 | Stops everything |
+| End | Stops everything. F10 does too, but it also opens a panel of the game |
 
-All but F10 only count while the game is in front.
+All but End only count while the game is in front.
 
 Start flies to the end of the chosen route, or stays there if you are within 500 m. From then on:
 
@@ -26,8 +26,34 @@ Start flies to the end of the chosen route, or stays there if you are within 500
   tries). With no cards left it stops and beeps. "Access cards" on the Train tab turns this off.
 - When the ship cannot be read for a moment on the way (up to a minute), it flies on afterwards.
 
-Moving the mouse or pressing other keys does not stop a flight. After it arrives, move the mouse to take over. Keep the
-game in front. Training is off each time the app starts.
+Moving the mouse or pressing other keys does not stop a flight. After it arrives, move the mouse to take over (not while
+it farms: then only End stops it). Keep the game in front. Training is off each time the app starts.
+
+"Land and fire (A-gear)" on the Train tab farms at the spot, from the ground. It is off at first. At the end of the route:
+
+1. It presses C to land. The game only lands from less than 180 m above the ground, so while C does nothing it circles down
+   by 120 m before each new press. The route has to end above ground where the gear can land.
+2. It zooms out (1,000,000 m at first). From that far everything in view is in the middle of the picture, where it keeps
+   the cursor.
+3. It switches Tấn Công Toàn Diện on and waits until the game lists it as in use, as a second press would switch it off.
+   If it ends, it is switched on again.
+4. It holds the left and the right mouse button, for the weapons you chose, until End, a death, or the end of the time.
+   It reads the heat of each weapon and fires in bursts: it lets go when 30 % of a weapon's fire is left, so that it never
+   overheats, and fires again when another quarter is back. For the Rantea that is about 5.5 s of fire and 2.5 s of rest.
+   The game itself fires the right one only at what is in its range.
+
+Meanwhile it uses what is ticked: an ammo box when a weapon is down to 15 % of its shots, and Chống VK cao cấp whenever it
+can be used again. All of them have to be on a quick slot, on any page; it turns the pages with Tab. The tab shows the key
+of each. Repair and SP kits are left to the pet: "Pet" switches its two sockets on (auto skills, auto supplies) if they are
+off. Their keys switch them off as well, so they are only pressed while the game shows that they are off.
+
+The game keeps a target until it is dead, even if it is too far away or behind a hill. If two seconds of firing do not hurt
+the target, the app presses Shift, and the game takes another one. If no mob is hurt for a minute, the window says so: the
+spot is a bad one then. Choose an open place, not one next to a rock. The siege skill is switched off by the app to change a
+weapon or to take off, as the game allows neither while it is on.
+
+"Left button" and "Right button" list the weapons you wear and those in your bag, with their names and shots as the game
+has them. If you choose one from the bag, it is put on after landing: the app opens the bag and double-clicks it.
 
 "Status on the game" is a small text above the game window. It is a separate window that clicks go through; nothing is
 drawn inside the game. It needs the game in a window or borderless; exclusive full screen hides it.
@@ -55,21 +81,15 @@ In the city it uses the game's own camera controls: the wheel to move the camera
 mouse button to look down from above while walking, so that less hides the ground, to turn the camera towards the way when
 the character stands still, and, only when it repeats recorded clicks, back to the recorded view for the NPC.
 
-The Camera tab changes the view: field of view, distance (60 m is the game's own, up to 10,000,000 m) and angle (88°
-looks straight down). Moving a slider ticks it. Distance ticks Angle too, so zooming out looks down on the ship; untick
-Angle to look from behind. What is ticked is remembered and comes on by itself once you are in the game, also without
-Start. It pauses in the cities, because walking there needs the game's own view. "Back to normal view" also repairs a
-view that was left changed because the app was killed. Aiming and the game's warning arrows still belong to the game's
-own camera, so at long distances aiming is off and the arrows sit near the middle.
-Do not hold a view with another tool at the same time.
-
-Everything but the Camera tab only reads the game's memory; it steers with normal mouse and keys. The Camera tab writes
-up to eight numbers of the game's camera while something is ticked (`acetrainer/zoom.py`). If the game complains, untick it
-all; there is no way around that here. Many servers ban bots and changes to the game.
+The far view while farming is made by changing how the game draws its picture: up to eight numbers of its camera
+(`acetrainer/zoom.py`). It is held only on the ground while farming, and the normal view comes back afterwards; if the app
+was killed meanwhile, at its next start. Everything else only reads the game's memory; it steers with normal mouse and
+keys. If the game complains, untick "Land and fire"; there is no way around that here. Many servers ban bots and changes
+to the game.
 
 Routes, trips and settings are in `%APPDATA%\AceTrainer`. "Copy report" copies what happened, without your ID.
 
 Tests: `python -m unittest tests.test_route tests.test_flight tests.test_game tests.test_worker tests.test_return
-tests.test_city tests.test_shop tests.test_bag tests.test_threats tests.test_window tests.test_zoom`
+tests.test_city tests.test_farm tests.test_shop tests.test_bag tests.test_threats tests.test_window tests.test_zoom`
 
 All measured addresses and offsets of the client: `data/skyclient_dx11_addresses.json`. The app does not use this file.
