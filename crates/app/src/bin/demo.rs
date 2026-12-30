@@ -29,7 +29,9 @@ fn main() {
     }
     let ui = Demo::new().expect("cannot open the window");
     ui.set_heading(strings::HEADING.into());
-    let engine = Rc::new(SimEngine::start({
+    // The demo keeps its own files in the temporary folder, never in the user's data folder.
+    let folder = std::env::temp_dir().join("acetrainer-demo");
+    let engine = Rc::new(SimEngine::start(folder, {
         let weak = ui.as_weak();
         let probe = probe.clone();
         Box::new(move |snapshot: Snapshot| {

@@ -46,11 +46,15 @@ fn new_name(folder: &Path, prefix: &str) -> String {
 }
 
 /// `name` if it is a plain file name like `route-123.json`: right start, `.json`, nothing that leaves the folder.
-/// A route's id comes from outside (the UI's command), so it is checked before it becomes a path.
+/// Spaces and Unicode are fine (the Python app may have written them); separators, `..`, `:` (Windows drives and
+/// streams) and control characters are not. A route's id comes from outside (the UI's command), so it is checked
+/// before it becomes a path.
 fn plain_name<'a>(name: &'a str, prefix: &str) -> io::Result<&'a str> {
     let body = name.strip_prefix(prefix).and_then(|n| n.strip_suffix(".json"));
     match body {
-        Some(b) if !b.is_empty() && b.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_') => Ok(name),
+        Some(b) if !b.is_empty() && !b.contains("..") && !b.chars().any(|c| c.is_control() || "/\\:".contains(c)) => {
+            Ok(name)
+        }
         _ => Err(io::Error::new(
             io::ErrorKind::InvalidInput,
             format!("not a route file name: {name:?}"),
@@ -408,6 +412,9 @@ mod tests {
             "route-a\\b.json",
             "route-.json",
             "route-1.txt",
+            "route-C:evil.json",
+            "route-a\0b.json",
+            "route-a..b.json",
             "",
         ] {
             let mut r = route("x");
@@ -417,9 +424,13 @@ mod tests {
         }
         assert_eq!(fs::read_to_string(t.0.join("settings.json")).unwrap(), "keep");
         let mut ok = route("x");
-        ok.id = Some("route-1.json".into());
-        store.save(&mut ok).unwrap();
-        store.delete(&ok).unwrap();
+        for good in ["route-1.json", "route-my flight.json", "route-bãi Bắc.json"] {
+            ok.id = Some(good.into());
+            store.save(&mut ok).unwrap();
+            assert_eq!(store.load().0.len(), 1, "{good}");
+            store.delete(&ok).unwrap();
+            assert!(store.load().0.is_empty(), "{good}");
+        }
     }
 
     #[test]

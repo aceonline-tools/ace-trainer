@@ -1,72 +1,140 @@
 #![forbid(unsafe_code)]
-//! The simulated engine. T2 fills this in; for now it only answers Start and Stop so the UI has
-//! something to show.
+//! The simulated engine: a whole pretend game behind the `Engine` interface, so the UI can be built and
+//! clicked through with no game. Values are believable, not physical. The files are real (through the core
+//! stores), in a folder the caller gives; this crate never looks at the user's own data folder.
+//!
+//! One thread. It blocks on the command channel when nothing moves, and wakes at most ten times a second
+//! while something does.
 
-use acetrainer_core::{Command, Engine, Phase, Publisher, Sink, Snapshot};
-use std::sync::mpsc::{Sender, channel};
+mod scene;
+mod seed;
+mod sim;
+mod text;
+
+pub use scene::Scene;
+pub use sim::CITIES;
+
+use acetrainer_core::{Command, Engine, Publisher, Sink};
+use sim::Sim;
+use std::path::PathBuf;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
 use std::thread::{self, JoinHandle};
+use std::time::{Duration, Instant};
+
+/// The shortest time between two snapshots while something moves.
+const TICK: Duration = Duration::from_millis(100);
+
+enum Message {
+    Command(Command),
+    Scene(Scene, bool),
+}
 
 pub struct SimEngine {
-    commands: Option<Sender<Command>>,
+    messages: Option<Sender<Message>>,
     thread: Option<JoinHandle<()>>,
+    wakes: Arc<AtomicU64>,
 }
 
 impl SimEngine {
-    /// Starts the engine's thread and delivers the first snapshot at once.
-    pub fn start(sink: Sink) -> SimEngine {
-        let (commands, inbox) = channel();
-        let thread = thread::spawn(move || {
-            let mut publisher = Publisher::new(sink);
-            let mut snapshot = Snapshot::default();
-            publisher.publish(snapshot.clone());
-            while let Ok(command) = inbox.recv() {
-                match command {
-                    Command::Start => snapshot.phase = Phase::Flying { progress: 0.0 },
-                    Command::Stop => snapshot.phase = Phase::Idle,
-                    _ => {}
-                }
-                publisher.publish(snapshot.clone());
-            }
-        });
+    /// Starts the engine's thread and delivers the first snapshot at once. `folder` holds its files.
+    pub fn start(folder: PathBuf, sink: Sink) -> SimEngine {
+        Self::start_at_speed(folder, sink, 1.0)
+    }
+
+    /// Like `start`, but story time runs `speed` times faster than the clock (for tests).
+    pub fn start_at_speed(folder: PathBuf, sink: Sink, speed: f64) -> SimEngine {
+        let (messages, inbox) = channel();
+        let wakes = Arc::new(AtomicU64::new(0));
+        let counter = wakes.clone();
+        let thread = thread::spawn(move || run(Sim::new(folder), sink, speed, inbox, counter));
         SimEngine {
-            commands: Some(commands),
+            messages: Some(messages),
             thread: Some(thread),
+            wakes,
+        }
+    }
+
+    /// Jumps to a scene at once (the UI's and tests' way; it is not a core `Command`). With `hold` the scene
+    /// stands still, so a screenshot can be repeated; without it the story goes on from there.
+    pub fn scene(&self, scene: Scene, hold: bool) {
+        self.post(Message::Scene(scene, hold));
+    }
+
+    /// How many times the thread has woken up. It does not grow while nothing moves.
+    pub fn wakes(&self) -> u64 {
+        self.wakes.load(Ordering::Relaxed)
+    }
+
+    fn post(&self, message: Message) {
+        if let Some(messages) = &self.messages {
+            let _ = messages.send(message);
         }
     }
 }
 
 impl Engine for SimEngine {
     fn send(&self, command: Command) {
-        if let Some(commands) = &self.commands {
-            let _ = commands.send(command);
-        }
+        self.post(Message::Command(command));
     }
 }
 
 impl Drop for SimEngine {
     fn drop(&mut self) {
-        self.commands = None; // closes the channel, which ends the thread
+        self.messages = None; // closes the channel, which ends the thread
         if let Some(thread) = self.thread.take() {
             let _ = thread.join();
         }
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use std::sync::mpsc;
-
-    #[test]
-    fn delivers_first_snapshot_then_only_changes() {
-        let (tx, rx) = mpsc::channel();
-        let engine = SimEngine::start(Box::new(move |s| tx.send(s).unwrap()));
-        assert_eq!(rx.recv().unwrap().phase, Phase::Idle);
-        engine.send(Command::Start);
-        engine.send(Command::Start); // changes nothing
-        engine.send(Command::Stop);
-        drop(engine);
-        let phases: Vec<Phase> = rx.iter().map(|s| s.phase).collect();
-        assert_eq!(phases, [Phase::Flying { progress: 0.0 }, Phase::Idle]);
+fn run(mut sim: Sim, sink: Sink, speed: f64, inbox: Receiver<Message>, wakes: Arc<AtomicU64>) {
+    let mut publisher = Publisher::new(sink);
+    publisher.publish(sim.snapshot());
+    let (mut last_publish, mut last_wake) = (Instant::now(), Instant::now());
+    // A change that waits for its turn, so snapshots are never closer than TICK.
+    let mut pending = false;
+    loop {
+        let wait = if pending {
+            Some(TICK.saturating_sub(last_publish.elapsed()))
+        } else if sim.moving() {
+            Some(TICK)
+        } else {
+            None
+        };
+        let message = match wait {
+            None => match inbox.recv() {
+                Ok(m) => Some(m),
+                Err(_) => return,
+            },
+            Some(wait) => match inbox.recv_timeout(wait) {
+                Ok(m) => Some(m),
+                Err(RecvTimeoutError::Timeout) => None,
+                Err(RecvTimeoutError::Disconnected) => return,
+            },
+        };
+        wakes.fetch_add(1, Ordering::Relaxed);
+        let now = Instant::now();
+        if sim.moving() {
+            // A long gap (the computer slept) counts as half a second.
+            sim.advance((now - last_wake).min(Duration::from_millis(500)).as_secs_f64() * speed);
+        }
+        last_wake = now;
+        match message {
+            Some(Message::Command(command)) => sim.command(command),
+            Some(Message::Scene(scene, hold)) => sim.scene(scene, hold),
+            None => {}
+        }
+        if last_publish.elapsed() >= TICK {
+            publisher.publish(sim.snapshot());
+            last_publish = now;
+            pending = false;
+        } else {
+            pending = true;
+        }
     }
 }
+
+#[cfg(test)]
+mod tests;
