@@ -100,3 +100,8 @@ these (for example `.gitignore`, or a `CLAUDE.md` of its own).
 
 Steps 2, 3 and 5 and the `rev-list` comparison were run read-only at `dd91da5` against the local `origin/main` ref
 (`89a1ec7`): nothing new, merge clean, no differences. Steps 1 (needs network and SSH), 4 and 7 were not run.
+
+At the final milestone commit (2026-12-30, no fetch): local `main` is still `89a1ec7`, so `git log 89a1ec7..main` is
+empty. The local `origin/main` ref is **ahead**: `050c765` (farm at the spot with an A-gear, 0.11.0) and `499d726`
+(warp shop from memory, 0.9.7) are on it, with 24 Python files changed. They are **not merged and not ported**. Merge
+and port them next (the steps above), before treating `Last main commit synced` as current for `origin/main`.

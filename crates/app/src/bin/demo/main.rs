@@ -5,6 +5,7 @@
 //!     demo --tour <folder>   drives them with pointer and key events, saves PNGs in <folder>, prints one line per
 //!                            check, and exits with 1 if a check failed
 //!     demo --idle <seconds>  opens each of the four pages and prints the CPU time used while it sits idle
+//!     demo --state <name>    main, mini, fly or fly-mini: puts the app in that state and stays (for measuring)
 
 mod idle;
 mod tour;
@@ -58,6 +59,9 @@ fn main() -> ExitCode {
 
     if let Some(seconds) = idle_seconds {
         idle::start(app.clone(), seconds);
+    }
+    if let Some(state) = std::env::args().skip_while(|a| a != "--state").nth(1) {
+        idle::hold_state(app.clone(), engine.borrow().clone().expect("just made"), state);
     }
     // A tour that did not run to its end is a failure: it starts failed, and the tour clears it.
     let failed = Rc::new(std::cell::Cell::new(tour_folder.is_some()));

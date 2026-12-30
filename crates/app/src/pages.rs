@@ -407,16 +407,36 @@ fn scrub(line: &str, id: u64, names: &[&str]) -> String {
     let mut out = hide_quoted(line);
     out = hide_paths(&out);
     out = hide_json(&out);
-    // Longest first, so a name that holds another one is hidden whole. Short names (under 3 letters) would
-    // damage ordinary words.
-    let mut names: Vec<&str> = names.iter().copied().filter(|n| n.chars().count() >= 3).collect();
+    // Longest first, so a name that holds another one is hidden whole. A name of 1 or 2 letters would damage
+    // ordinary words, so it is hidden only where it stands as a whole word.
+    let mut names: Vec<&str> = names.iter().copied().filter(|n| !n.is_empty()).collect();
     names.sort_by_key(|n| std::cmp::Reverse(n.chars().count()));
     for name in names {
-        out = out.replace(name, "…");
+        out = if name.chars().count() >= 3 {
+            out.replace(name, "…")
+        } else {
+            hide_word(&out, name)
+        };
     }
     if id != 0 {
         out = out.replace(&id.to_string(), "…");
     }
+    out
+}
+
+/// Replaces `word` with … where it is a whole word: no letter or digit right before or after it.
+fn hide_word(line: &str, word: &str) -> String {
+    let mut out = String::new();
+    let mut rest = line;
+    while let Some(i) = rest.find(word) {
+        let end = i + word.len();
+        let before = rest[..i].chars().next_back().is_some_and(char::is_alphanumeric);
+        let after = rest[end..].chars().next().is_some_and(char::is_alphanumeric);
+        out.push_str(&rest[..i]);
+        out.push_str(if before || after { word } else { "…" });
+        rest = &rest[end..];
+    }
+    out.push_str(rest);
     out
 }
 
@@ -432,7 +452,7 @@ fn hide_quoted(line: &str) -> String {
     }
 }
 
-/// From a drive path (`C:\...`) or a word that starts with `/` to the end of the line. "12000/12000" stays.
+/// From a drive path (`C:\...`), a network path (`\\server\...`) or a word that starts with `/` to the end of the line. "12000/12000" stays.
 fn hide_paths(line: &str) -> String {
     let mut at_word_start = true;
     for (i, c) in line.char_indices() {
@@ -444,7 +464,7 @@ fn hide_paths(line: &str) -> String {
             let drive = first.is_some_and(|f| f.is_ascii_alphabetic())
                 && second == Some(':')
                 && matches!(third, Some('\\') | Some('/'));
-            if first == Some('/') || drive {
+            if first == Some('/') || drive || (first == Some('\\') && second == Some('\\')) {
                 return format!("{}…", &line[..i + skipped]);
             }
         }
@@ -641,9 +661,9 @@ mod tests {
         // A name may hold » itself: all from the first « to the last » goes.
         assert_eq!(scrub("Đổi tên thành «a»b» xong", 0, &[]), "Đổi tên thành «…» xong");
         assert_eq!(scrub("Xóa «chưa đóng", 0, &[]), "Xóa «…");
-        // Known names of 3 letters or more, longest first; shorter ones stay.
+        // Known names, longest first; a name of 1 or 2 letters is hidden only as a whole word.
         let names = ["Về bãi", "Về bãi huấn luyện", "ab"];
-        assert_eq!(scrub("Chọn Về bãi huấn luyện, ab xong", 0, &names), "Chọn …, ab xong");
+        assert_eq!(scrub("Chọn Về bãi huấn luyện, ab xong", 0, &names), "Chọn …, … xong");
         // File names and paths; numbers with a slash stay.
         let bad = format!("Không đọc được 2 tệp đường bay: {}", "route-1.json, route-2.json");
         assert_eq!(scrub(&bad, 0, &[]), "Không đọc được 2 tệp đường bay: …, …");
@@ -652,6 +672,14 @@ mod tests {
             "Không lưu được dữ liệu: …"
         );
         assert_eq!(scrub("Không lưu được (/tmp/a b/c) đầy", 0, &[]), "Không lưu được (…");
+        assert_eq!(
+            scrub("Không lưu được \\\\srv\\share\\a đầy", 0, &[]),
+            "Không lưu được …"
+        );
+        assert_eq!(scrub("Không lưu được (\\\\srv\\a) đầy", 0, &[]), "Không lưu được (…");
+        let short = ["QZ", "b"];
+        assert_eq!(scrub("Đường bay: QZ", 0, &short), "Đường bay: …");
+        assert_eq!(scrub("Chọn b, (QZ) QZQ bay", 0, &short), "Chọn …, (…) QZQ bay");
         assert_eq!(scrub("HP 12000/12000, thẻ 1/3", 0, &[]), "HP 12000/12000, thẻ 1/3");
         assert_eq!(scrub("Mã 48210377 sai", 48210377, &[]), "Mã … sai");
     }

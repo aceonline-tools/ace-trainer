@@ -13,8 +13,8 @@ Development is on macOS Apple silicon. The product runs on Windows only.
 | Crate | What | May depend on |
 | --- | --- | --- |
 | `crates/core` | The contract (`Snapshot`, `Command`, `Engine`, `Publisher`) and the files (settings, routes, city trips). Platform-neutral, no window code, `forbid(unsafe_code)`. | serde, serde_json only |
-| `crates/sim` | `SimEngine`: a simulated `Engine` so the UI works without the game. | core |
-| `crates/app` | The Slint UI and its binaries (`demo` for now). All UI strings are in `src/strings.rs`. | core, sim, slint, png |
+| `crates/sim` | `SimEngine`: a simulated `Engine` (scenes: idle, flying, missiles, respawn, city trip, ...) so the UI works without the game. | core |
+| `crates/app` | The Slint UI (main view with setup, Routes, Trips, Camera, Settings pages, mini mode, report) and its binary `demo`. All UI strings are in `src/strings.rs`. | core, sim, slint, png |
 
 Planned (suggestions, see the porting map): a platform-neutral logic crate (route, pilot, flight, ...) and a
 Windows-only engine behind `cfg(windows)`. Rules for them: `core` never depends on another crate; logic never depends
@@ -24,14 +24,17 @@ Win32, not Slint.
 ## Commands
 
     scripts/demo.sh                      # opens the demo window (release, software renderer)
-    scripts/demo.sh --tour <folder>      # drives the live windows with pointer and key events, checks each step,
-                                         # saves PNGs in <folder> (use shots/, it is git-ignored), exit 1 on a failed check
+    scripts/demo.sh --tour <folder>      # drives the live windows with pointer and key events, checks each step (345 checks,
+                                         # about 4 minutes), saves 172 PNGs in <folder> (use shots/, git-ignored), exit 1 on a failed check
+    scripts/demo.sh --state fly-mini     # main | mini | fly | fly-mini: sets that state and stays (to measure it)
     scripts/demo.sh --idle 10            # opens each of the four pages and prints the CPU time used in 10 idle seconds
     scripts/check.sh                     # rustfmt check, clippy -D warnings, all tests
     scripts/windows.sh                   # type-check for x86_64-pc-windows-msvc (no linking)
+    scripts/windows.sh build             # linked demo.exe for x86_64-pc-windows-gnu through Zig (about 10 MB, never run on Windows)
 
-`scripts/windows.sh build` (linked .exe through Zig) is **on hold** until the owner decides about the Zig download.
-Do not run it and do not install Zig. See `docs/rust/windows-build.md`.
+`scripts/windows.sh build` makes the linked `demo.exe` through Zig and cargo-zigbuild (user-level, allowed by the
+owner; the script says what to install if they are missing). It is linked but never run on Windows. Do not install
+Zig any other way (no Homebrew, no system install). See `docs/rust/windows-build.md`.
 
 Cargo is found through `scripts/env.sh` (rustup, no shell profile changes). Slint licence: `docs/rust/slint-licence.md`.
 
@@ -39,7 +42,7 @@ Cargo is found through `scripts/env.sh` (rustup, no shell profile changes). Slin
 
 - **Python files are read-only here.** Never edit `acetrainer/`, `tests/`, `spike/`, `run.py`, `requirements.txt`. They
   must stay equal to `main`'s, so merges stay conflict-free. A Python bug is fixed on `main`, then merged.
-- **UI text is Vietnamese and lives in one place**: `crates/app/src/strings.rs`. The `.slint` files hold no user text (the window title is the only literal now); Rust code sets it from `strings.rs`. Check that every new string shows its accents in a screenshot.
+- **UI text is Vietnamese and lives in one place**: `crates/app/src/strings.rs`. The `.slint` files hold no user text. The only literals are the product name "AceTrainer" (window titles, header) and the English strip of `DemoBar`, which is a demo tool; Rust code sets every other text from `strings.rs`. Check that every new string shows its accents in a screenshot.
 - Code, comments and docs are in simple English, short sentences, like `README.md`. No filler.
 - **No async runtime** (no tokio), **no web view**. Threads and channels are enough.
 - **Few dependencies.** Each new crate needs a reason (size, RAM, build time). Slint keeps its features off
@@ -93,7 +96,8 @@ The tour on macOS proves the layout of the software renderer only.
 
 - `README.md`: what the app does (the player's view). Do not change it.
 - `docs/rust/porting-map.md`: every Python module, its Rust place, status, traps. Update it with each port.
+- `docs/rust/measurements.md`: macOS numbers (size, memory, CPU), what they do not prove.
 - `docs/rust/sync.md`: how to merge `main` here. Holds `Last main commit synced`.
-- `docs/rust/windows-build.md`: Windows type-check, linked .exe (on hold).
+- `docs/rust/windows-build.md`: Windows type-check, linked .exe, Zig source and removal.
 - `docs/rust/slint-licence.md`: which Slint licence applies.
 - `docs/2026-12-29-*.md`: Python design notes (access card, return flight). Read them before porting those features.

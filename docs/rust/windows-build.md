@@ -9,25 +9,26 @@ Everything is user-level: no Homebrew, no sudo, no Microsoft files, no licence a
 Runs `cargo check --workspace --all-targets --target x86_64-pc-windows-msvc`. Needs only rustup's Rust target
 (`rust-toolchain.toml` installs it). Result on 2026-12-30: finished with no errors or warnings.
 
-## Linked .exe: tried once, on hold
-
-**Zig is a separate user-level download from ziglang.org. It is not a cargo-installed helper**, so it was outside
-the permission given for this task (rustup, Rust targets, cargo-installed helpers). It stays on disk, unused,
-until the owner agrees. **Do not run `scripts/windows.sh build` until then.**
-
-To remove it: `rm -rf ~/.local/zig` (Zig only), and `cargo uninstall cargo-zigbuild` (the cargo helper).
+## Linked .exe
 
     scripts/windows.sh build
 
 Builds `target/x86_64-pc-windows-gnu/release/demo.exe` with `cargo zigbuild`, which uses Zig as the C compiler
-and linker (Zig carries its own mingw headers and import libraries). One-time setup:
+and linker (Zig carries its own mingw headers and import libraries). The owner allowed this: user-level only, no
+system or Homebrew install, no Microsoft SDK terms. If Zig or cargo-zigbuild is missing, the script says what to
+install. One-time setup:
 
     rustup target add x86_64-pc-windows-gnu        # also in rust-toolchain.toml
     cargo install cargo-zigbuild                   # 0.25.1 used
-    # Zig 0.17.1, aarch64-macos, from https://ziglang.org/download/ (sha256 75f1bc7a...dd8d checked),
-    # unpacked to ~/.local/zig/zig-aarch64-macos-0.17.1/
 
-Result: `PE32+ executable (console) x86-64, for MS Windows`, 7.5 MB (`strip` on, `opt-level = "z"`).
+Zig 0.17.1 for aarch64 macOS:
+- Source: https://ziglang.org/download/ (`https://ziglang.org/download/0.17.1/zig-aarch64-macos-0.17.1.tar.xz`)
+- sha256: `75f1bc7a1e9852f17ec9a0c1895f767c4ec56d46bc8a834920eece1d0359dd8d` (check it: `shasum -a 256 <file>`)
+- Unpack so that `~/.local/zig/zig-aarch64-macos-0.17.1/zig` exists.
+
+To remove it: `rm -rf ~/.local/zig` (Zig only), and `cargo uninstall cargo-zigbuild` (the cargo helper).
+
+Result on 2026-12-30: `PE32+ executable (console) x86-64, for MS Windows`, 10.1 MB, 10,631,680 bytes (`strip` on, `opt-level = "z"`; it was 7.5 MB before the full UI). That is above the 10 MB target for the product `.exe`.
 **Only linked, in one trial run. It has not been run on Windows**, so nothing is claimed about it working there.
 
 Limits of this route:
