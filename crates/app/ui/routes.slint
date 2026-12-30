@@ -1,0 +1,491 @@
+// The routes page: record, choose, rename, delete, and the shape of the chosen route seen from above.
+import { Theme } from "theme.slint";
+import { Tone, ButtonKind, Pt, Labels, RoutesView, RouteRow, MapGeom, Ship2d } from "types.slint";
+import { Button, Card, Chip, Icon, PageShell, TextField } from "components.slint";
+
+/// The route drawn from above. The shape is a Path in a box with the shape's own aspect ratio, so nothing is
+/// stretched; the ship and the end marks are placed as fractions of that box.
+export component MapBox inherits Rectangle {
+    in property <MapGeom> geom;
+    in property <Ship2d> ship;
+    property <float> aspect: max(0.05, geom.aspect);
+    // The largest box of that aspect that fits.
+    property <length> bw: min(self.width, self.height * root.aspect);
+    property <length> bh: root.bw / root.aspect;
+    property <length> mark: 12px;
+    background: Theme.bg;
+    border-radius: Theme.radius;
+    border-width: 1px;
+    border-color: Theme.border;
+    clip: true;
+
+    if root.geom.has: Rectangle {
+        x: (parent.width - self.width) / 2;
+        y: (parent.height - self.height) / 2;
+        width: root.bw;
+        height: root.bh;
+        Path {
+            width: parent.width;
+            height: parent.height;
+            viewbox-width: root.aspect >= 1 ? 1000 : 1000 * root.aspect;
+            viewbox-height: root.aspect >= 1 ? 1000 / root.aspect : 1000;
+            commands: root.geom.commands;
+            stroke: Theme.accent.with-alpha(0.85);
+            stroke-width: 2.5px;
+            stroke-line-join: round;
+            stroke-line-cap: round;
+        }
+        // The first point: a ring.
+        Rectangle {
+            x: root.geom.sx * parent.width - self.width / 2;
+            y: root.geom.sy * parent.height - self.height / 2;
+            width: root.mark;
+            height: root.mark;
+            border-radius: root.mark / 2;
+            background: Theme.bg;
+            border-width: 2.5px;
+            border-color: Theme.good;
+        }
+        // The last point: a filled square.
+        Rectangle {
+            x: root.geom.ex * parent.width - self.width / 2;
+            y: root.geom.ey * parent.height - self.height / 2;
+            width: root.mark - 2px;
+            height: root.mark - 2px;
+            border-radius: 2px;
+            background: Theme.text;
+        }
+        // The ship: a filled dot with a soft ring. Only this moves while it flies.
+        if root.ship.on: Rectangle {
+            x: root.ship.x * parent.width - self.width / 2;
+            y: root.ship.y * parent.height - self.height / 2;
+            width: root.mark + 8px;
+            height: root.mark + 8px;
+            border-radius: (root.mark + 8px) / 2;
+            background: Theme.warn.with-alpha(0.25);
+            Rectangle {
+                width: root.mark - 2px;
+                height: root.mark - 2px;
+                border-radius: (root.mark - 2px) / 2;
+                background: Theme.warn;
+            }
+        }
+    }
+}
+
+component Legend inherits VerticalLayout {
+    in property <Labels> t;
+    in property <bool> ship;
+    spacing: Theme.s1;
+    HorizontalLayout {
+        spacing: Theme.s3;
+        alignment: start;
+        HorizontalLayout {
+            spacing: Theme.s1;
+            Rectangle {
+                width: 10px; height: 10px; y: (parent.height - self.height) / 2;
+                border-radius: 5px; border-width: 2px; border-color: Theme.good;
+            }
+            Text { text: root.t.start-point; color: Theme.text-dim; font-size: Theme.fs-caption; vertical-alignment: center; }
+        }
+        HorizontalLayout {
+            spacing: Theme.s1;
+            Rectangle {
+                width: 9px; height: 9px; y: (parent.height - self.height) / 2;
+                border-radius: 2px; background: Theme.text;
+            }
+            Text { text: root.t.end-point; color: Theme.text-dim; font-size: Theme.fs-caption; vertical-alignment: center; }
+        }
+    }
+    if root.ship: HorizontalLayout {
+        spacing: Theme.s1;
+        alignment: start;
+        Rectangle {
+            width: 10px; height: 10px; y: (parent.height - self.height) / 2;
+            border-radius: 5px; background: Theme.warn;
+        }
+        Text { text: root.t.ship; color: Theme.text-dim; font-size: Theme.fs-caption; vertical-alignment: center; }
+    }
+}
+
+component RouteListRow inherits Rectangle {
+    in property <RouteRow> item;
+    in property <bool> enabled;
+    callback clicked();
+    out property <Pt> mid: { x: root.absolute-position.x + root.width / 2, y: root.absolute-position.y + root.height / 2 };
+    height: 40px;
+    border-radius: Theme.radius;
+    background: root.item.chosen ? Theme.accent.with-alpha(0.16) : touch.pressed && root.enabled ? Theme.surface-2.brighter(0.1) : touch.has-hover && root.enabled ? Theme.surface-2 : transparent;
+    animate background { duration: Theme.quick; }
+    opacity: root.enabled || root.item.chosen ? 1 : 0.6;
+    HorizontalLayout {
+        padding-left: Theme.s3;
+        padding-right: Theme.s3;
+        spacing: Theme.s2;
+        Rectangle {
+            width: 16px;
+            Path {
+                visible: root.item.chosen;
+                x: 0px;
+                y: (parent.height - self.height) / 2;
+                width: 16px;
+                height: 12px;
+                viewbox-width: 16;
+                viewbox-height: 12;
+                stroke: Theme.accent;
+                stroke-width: 2.25px;
+                stroke-line-join: round;
+                stroke-line-cap: round;
+                MoveTo { x: 2; y: 6; } LineTo { x: 6; y: 10; } LineTo { x: 14; y: 2; }
+            }
+        }
+        Text {
+            text: root.item.name;
+            color: Theme.text;
+            font-size: Theme.fs-body;
+            font-weight: root.item.chosen ? 700 : 400;
+            vertical-alignment: center;
+            overflow: elide;
+            min-width: 0px;
+        }
+        Text {
+            text: root.item.metres;
+            color: Theme.text-dim;
+            font-size: Theme.fs-caption;
+            vertical-alignment: center;
+            horizontal-alignment: right;
+            horizontal-stretch: 0;
+        }
+    }
+    touch := TouchArea {
+        enabled: root.enabled;
+        clicked => { root.clicked(); }
+    }
+}
+
+export component RoutesPage inherits Rectangle {
+    in property <bool> active;
+    in property <Labels> t;
+    in property <RoutesView> v;
+    in property <[RouteRow]> rows;
+    in property <MapGeom> map;
+    in property <Ship2d> ship;
+    callback record();
+    /// A field that had the keyboard is gone: the window takes the keys back (hotkeys).
+    callback refocus();
+    callback choose(int);
+    callback rename(string);
+    callback delete();
+    pure callback check-name(string, bool) -> string;
+    /// What is typed in the name field (the F8 key saves with it).
+    out property <string> typed-name: name-text;
+    out property <bool> typing: typing-now;
+    /// The page is taller than the window.
+    out property <bool> scrolls: shell.scrolls;
+    property <bool> renaming: false;
+    property <bool> confirming: false;
+    /// The room the page has (the window's width without the side bar), not what its own layout makes of it.
+    in property <length> room;
+    property <bool> wide: root.room > 500px;
+    // Places and words of the parts that are not always there, for the tour (each reports itself).
+    property <Pt> p-row0;
+    property <Pt> p-name;
+    property <Pt> p-rename-field;
+    property <Pt> p-save;
+    property <Pt> p-cancel;
+    property <Pt> p-rename;
+    property <Pt> p-delete;
+    property <Pt> p-yes;
+    property <Pt> p-no;
+    property <string> name-text;
+    property <bool> typing-now;
+    property <string> r-name-error;
+    property <string> r-rename-error;
+    property <string> r-ask;
+    property <string> r-banner;
+    property <bool> r-delete-on;
+
+    property <string> chosen-now: v.chosen-name;
+    property <bool> locked-now: v.locked;
+    property <bool> recording-now: v.recording;
+    changed chosen-now => { root.renaming = false; root.confirming = false; }
+    changed locked-now => { root.renaming = false; root.confirming = false; }
+    changed recording-now => { root.typing-now = false; root.refocus(); }
+    changed renaming => { if (!root.renaming) { root.typing-now = false; root.refocus(); } }
+
+    public pure function where(id: string, i: int) -> Pt {
+        id == "record" ? rec-btn.mid :
+        id == "name" ? p-name :
+        id == "row" ? { x: p-row0.x, y: p-row0.y + 40px * i } :
+        id == "rename" ? p-rename :
+        id == "delete" ? p-delete :
+        id == "rename-field" ? p-rename-field :
+        id == "rename-save" ? p-save :
+        id == "rename-cancel" ? p-cancel :
+        id == "confirm-yes" ? p-yes :
+        id == "confirm-no" ? p-no :
+        { x: -1px, y: -1px }
+    }
+    public pure function read(id: string) -> string {
+        id == "status" ? status-text.text :
+        id == "hint" ? hint-text.text :
+        id == "banner" ? r-banner :
+        id == "name-error" ? r-name-error :
+        id == "rename-error" ? r-rename-error :
+        id == "ask" ? r-ask :
+        id == "name-text" ? name-text :
+        id == "record-button" ? rec-btn.text :
+        id == "record-enabled" ? (rec-btn.enabled ? "1" : "0") :
+        id == "delete-enabled" ? (r-delete-on ? "1" : "0") :
+        id == "rename-open" ? (root.renaming ? "1" : "0") :
+        id == "confirm-open" ? (root.confirming ? "1" : "0") :
+        ""
+    }
+    /// A text of the page is cut with "...".
+    out property <bool> text-cut: status-text.preferred-width > status-text.width + 0.5px;
+
+    shell := PageShell {
+        title: root.t.nav-routes;
+        note: root.v.locked ? root.t.locked : "";
+
+        if root.v.locked: Rectangle {
+            background: Theme.tone-soft(Tone.warn);
+            border-radius: Theme.radius;
+            min-height: banner-text.preferred-height + 2 * Theme.s2;
+            banner-text := Text {
+                x: Theme.s3;
+                width: parent.width - 2 * Theme.s3;
+                text: root.v.why;
+                color: Theme.warn;
+                font-size: Theme.fs-body;
+                vertical-alignment: center;
+                wrap: word-wrap;
+                init => { root.r-banner = self.text; }
+                changed text => { root.r-banner = self.text; }
+            }
+        }
+
+        // Record
+        Card {
+            min-height: rec-col.min-height;
+            rec-col := VerticalLayout {
+                padding: Theme.s4;
+                spacing: Theme.s3;
+                HorizontalLayout {
+                    spacing: Theme.s3;
+                    VerticalLayout {
+                        spacing: Theme.s1;
+                        alignment: center;
+                        status-text := Text {
+                            text: root.v.recording ? root.v.status : root.t.record-route;
+                            color: Theme.text;
+                            font-size: Theme.fs-body;
+                            font-weight: 700;
+                            overflow: elide;
+                        }
+                        hint-text := Text {
+                            text: root.v.record-hint;
+                            color: root.v.record-enabled || root.v.recording ? Theme.text-dim : Theme.warn;
+                            font-size: Theme.fs-caption;
+                            wrap: word-wrap;
+                        }
+                    }
+                    VerticalLayout {
+                        alignment: center;
+                        horizontal-stretch: 0;
+                        preferred-width: rec-btn.min-width;
+                        min-width: rec-btn.min-width;
+                        rec-btn := Button {
+                            text: root.v.record-text;
+                            hotkey: root.v.record-hotkey;
+                            kind: ButtonKind.primary;
+                            enabled: root.active && root.v.record-enabled;
+                            clicked => { root.record(); }
+                        }
+                    }
+                }
+                if root.v.recording: name := TextField {
+                    placeholder: root.v.placeholder;
+                    commit-on-leave: false;
+                    enabled: root.active;
+                    check(s) => { root.check-name(s, true) }
+                    commit(s) => { root.record(); }
+                    init => { root.p-name = self.mid; root.name-text = ""; }
+                    changed mid => { root.p-name = self.mid; }
+                    edited => { root.name-text = self.text; }
+                    changed has-focus => { root.typing-now = self.has-focus; }
+                    changed error => { root.r-name-error = self.error; }
+                }
+            }
+        }
+
+        if root.v.empty && !root.v.recording: Card {
+            min-height: help.preferred-height + 2 * Theme.s4;
+            help := Text {
+                x: Theme.s4;
+                y: Theme.s4;
+                width: parent.width - 2 * Theme.s4;
+                text: root.t.no-routes-help;
+                color: Theme.text-dim;
+                font-size: Theme.fs-body;
+                wrap: word-wrap;
+            }
+        }
+
+        if !root.v.empty || root.v.recording: GridLayout {
+            spacing: Theme.s3;
+            // The list
+            Card {
+                row: 0;
+                col: 0;
+                horizontal-stretch: 2;
+                min-width: 180px;
+                min-height: list-col.min-height;
+                list-col := VerticalLayout {
+                    padding: Theme.s2;
+                    spacing: Theme.s1;
+                    alignment: start;
+                    Text {
+                        text: root.t.route-list;
+                        color: Theme.text-dim;
+                        font-size: Theme.fs-caption;
+                        height: 22px;
+                        vertical-alignment: center;
+                        horizontal-alignment: left;
+                    }
+                    VerticalLayout {
+                        for r[i] in root.rows: RouteListRow {
+                            item: r;
+                            enabled: root.active && !root.v.locked;
+                            clicked => { root.choose(i); }
+                            changed mid => { if (i == 0) { root.p-row0 = self.mid; } }
+                            init => { if (i == 0) { root.p-row0 = self.mid; } }
+                        }
+                    }
+                }
+            }
+            // The drawing and what can be done with the route
+            Card {
+                row: root.wide ? 0 : 1;
+                col: root.wide ? 1 : 0;
+                horizontal-stretch: 3;
+                min-width: 200px;
+                min-height: map-col.min-height;
+                map-col := VerticalLayout {
+                    padding: Theme.s4;
+                    spacing: Theme.s2;
+                    if !root.v.recording && root.renaming: VerticalLayout {
+                        spacing: Theme.s2;
+                        rename-field := TextField {
+                            value: root.v.chosen-name;
+                            commit-on-leave: false;
+                            enabled: root.active && !root.v.locked;
+                            check(s) => { root.check-name(s, false) }
+                            commit(s) => { root.rename(s); root.renaming = false; }
+                            cancel => { root.renaming = false; }
+                            init => { root.p-rename-field = self.mid; self.focus-field(); self.select-all(); }
+                            changed mid => { root.p-rename-field = self.mid; }
+                            changed has-focus => { root.typing-now = self.has-focus; }
+                            changed error => { root.r-rename-error = self.error; }
+                        }
+                        HorizontalLayout {
+                            spacing: Theme.s2;
+                            alignment: end;
+                            Button {
+                                text: root.t.cancel;
+                                enabled: root.active;
+                                clicked => { root.renaming = false; }
+                                init => { root.p-cancel = self.mid; }
+                                changed mid => { root.p-cancel = self.mid; }
+                            }
+                            Button {
+                                text: root.t.save-name;
+                                kind: ButtonKind.primary;
+                                enabled: root.active && !root.v.locked;
+                                clicked => { rename-field.submit(); }
+                                init => { root.p-save = self.mid; }
+                                changed mid => { root.p-save = self.mid; }
+                            }
+                        }
+                    }
+                    if !root.v.recording && !root.renaming && root.v.has-chosen: VerticalLayout {
+                        spacing: 2px;
+                        Text {
+                            text: root.v.chosen-name;
+                            color: Theme.text;
+                            font-size: Theme.fs-body;
+                            font-weight: 700;
+                            overflow: elide;
+                        }
+                        Text {
+                            text: root.v.chosen-info;
+                            color: Theme.text-dim;
+                            font-size: Theme.fs-caption;
+                            overflow: elide;
+                        }
+                    }
+                    MapBox {
+                        geom: root.map;
+                        ship: root.ship;
+                        min-height: 150px;
+                        vertical-stretch: 1;
+                    }
+                    Legend {
+                        t: root.t;
+                        ship: root.ship.on;
+                    }
+                    if !root.v.recording && !root.renaming && root.v.has-chosen && !root.confirming: HorizontalLayout {
+                        spacing: Theme.s2;
+                        alignment: end;
+                        Button {
+                            text: root.t.rename;
+                            enabled: root.active && !root.v.locked;
+                            clicked => { root.renaming = true; }
+                            init => { root.p-rename = self.mid; }
+                            changed mid => { root.p-rename = self.mid; }
+                        }
+                        Button {
+                            text: root.t.delete;
+                            kind: ButtonKind.danger;
+                            enabled: root.active && !root.v.locked;
+                            clicked => { root.confirming = true; }
+                            init => { root.p-delete = self.mid; root.r-delete-on = self.enabled; }
+                            changed mid => { root.p-delete = self.mid; }
+                            changed enabled => { root.r-delete-on = self.enabled; }
+                        }
+                    }
+                    if !root.v.recording && root.confirming: VerticalLayout {
+                        spacing: Theme.s2;
+                        Text {
+                            text: root.v.ask;
+                            color: Theme.text;
+                            font-size: Theme.fs-body;
+                            wrap: word-wrap;
+                            init => { root.r-ask = self.text; }
+                            changed text => { root.r-ask = self.text; }
+                        }
+                        HorizontalLayout {
+                            spacing: Theme.s2;
+                            alignment: end;
+                            Button {
+                                text: root.t.keep;
+                                enabled: root.active;
+                                clicked => { root.confirming = false; }
+                                init => { root.p-no = self.mid; }
+                                changed mid => { root.p-no = self.mid; }
+                            }
+                            Button {
+                                text: root.t.delete;
+                                kind: ButtonKind.danger;
+                                enabled: root.active && !root.v.locked;
+                                clicked => { root.confirming = false; root.delete(); }
+                                init => { root.p-yes = self.mid; }
+                                changed mid => { root.p-yes = self.mid; }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

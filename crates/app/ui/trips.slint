@@ -1,0 +1,178 @@
+// The city trips page: what is recorded for each city, record a trip, forget the trips of a city.
+import { Theme } from "theme.slint";
+import { Tone, ButtonKind, Pt, Labels, TripsView, TripRow } from "types.slint";
+import { Button, Card, PageShell } from "components.slint";
+
+export component TripsPage inherits Rectangle {
+    in property <bool> active;
+    in property <Labels> t;
+    in property <TripsView> v;
+    in property <[TripRow]> rows;
+    callback record();
+    callback forget(int);
+    out property <bool> scrolls: shell.scrolls;
+    property <int> confirming: -1;
+    // Places of the parts that are not always there, for the tour (each reports itself).
+    property <[Pt]> p-forget: [{ x: -1px, y: -1px }, { x: -1px, y: -1px }, { x: -1px, y: -1px }];
+    property <[Pt]> p-yes: [{ x: -1px, y: -1px }, { x: -1px, y: -1px }, { x: -1px, y: -1px }];
+    property <[Pt]> p-no: [{ x: -1px, y: -1px }, { x: -1px, y: -1px }, { x: -1px, y: -1px }];
+    property <string> r-banner;
+    property <string> r-ask;
+    property <[bool]> r-forget-on: [false, false, false];
+
+    property <bool> locked-now: v.locked;
+    changed locked-now => { root.confirming = -1; }
+    changed rows => { root.confirming = -1; }
+
+    public pure function where(id: string, i: int) -> Pt {
+        id == "record" ? rec-btn.mid :
+        id == "forget" ? p-forget[i] :
+        id == "confirm-yes" ? p-yes[i] :
+        id == "confirm-no" ? p-no[i] :
+        { x: -1px, y: -1px }
+    }
+    public pure function read(id: string, i: int) -> string {
+        id == "banner" ? r-banner :
+        id == "hint" ? hint-text.text :
+        id == "purpose" ? purpose.text :
+        id == "record-button" ? rec-btn.text :
+        id == "record-enabled" ? (rec-btn.enabled ? "1" : "0") :
+        id == "forget-enabled" ? (r-forget-on[i] ? "1" : "0") :
+        id == "confirm-open" ? (root.confirming == i ? "1" : "0") :
+        id == "ask" ? r-ask :
+        id == "count" ? (root.rows.length > i ? root.rows[i].status : "") :
+        ""
+    }
+    shell := PageShell {
+        title: root.t.nav-trips;
+        note: root.v.locked ? root.t.locked : "";
+
+        if root.v.locked: Rectangle {
+            background: Theme.tone-soft(Tone.warn);
+            border-radius: Theme.radius;
+            min-height: banner-text.preferred-height + 2 * Theme.s2;
+            banner-text := Text {
+                x: Theme.s3;
+                width: parent.width - 2 * Theme.s3;
+                text: root.v.why;
+                color: Theme.warn;
+                font-size: Theme.fs-body;
+                vertical-alignment: center;
+                wrap: word-wrap;
+                init => { root.r-banner = self.text; }
+                changed text => { root.r-banner = self.text; }
+            }
+        }
+
+        purpose := Text {
+            text: root.t.trips-purpose;
+            color: Theme.text-dim;
+            font-size: Theme.fs-body;
+            wrap: word-wrap;
+        }
+
+        Card {
+            min-height: rec-col.min-height;
+            rec-col := HorizontalLayout {
+                padding: Theme.s4;
+                spacing: Theme.s3;
+                VerticalLayout {
+                    alignment: center;
+                    spacing: Theme.s1;
+                    hint-text := Text {
+                        text: root.v.record-hint;
+                        color: root.v.record-enabled || root.v.recording ? Theme.text : Theme.warn;
+                        font-size: Theme.fs-body;
+                        font-weight: root.v.recording ? 700 : 400;
+                        wrap: word-wrap;
+                    }
+                }
+                VerticalLayout {
+                    alignment: center;
+                    horizontal-stretch: 0;
+                    preferred-width: rec-btn.min-width;
+                    min-width: rec-btn.min-width;
+                    rec-btn := Button {
+                        text: root.v.record-text;
+                        hotkey: root.v.record-hotkey;
+                        kind: root.v.recording ? ButtonKind.secondary : ButtonKind.primary;
+                        enabled: root.active && root.v.record-enabled;
+                        clicked => { root.record(); }
+                    }
+                }
+            }
+        }
+
+        for r[i] in root.rows: Card {
+            min-height: city-col.min-height;
+            city-col := VerticalLayout {
+                padding: Theme.s4;
+                spacing: Theme.s3;
+                HorizontalLayout {
+                    spacing: Theme.s3;
+                    VerticalLayout {
+                        alignment: center;
+                        spacing: Theme.s1;
+                        Text {
+                            text: r.name;
+                            color: Theme.text;
+                            font-size: Theme.fs-body;
+                            font-weight: 700;
+                            overflow: elide;
+                        }
+                        Text {
+                            text: r.status;
+                            color: r.has ? Theme.good : Theme.text-dim;
+                            font-size: Theme.fs-caption;
+                            overflow: elide;
+                        }
+                    }
+                    VerticalLayout {
+                        alignment: center;
+                        horizontal-stretch: 0;
+                        preferred-width: fg-btn.min-width;
+                        min-width: fg-btn.min-width;
+                        fg-btn := Button {
+                            text: root.t.forget-trip;
+                            enabled: root.active && !root.v.locked && r.has;
+                            clicked => { root.confirming = i; }
+                            init => { root.p-forget[i] = self.mid; root.r-forget-on[i] = self.enabled; }
+                            changed mid => { root.p-forget[i] = self.mid; }
+                            changed enabled => { root.r-forget-on[i] = self.enabled; }
+                        }
+                    }
+                }
+                if root.confirming == i: VerticalLayout {
+                    spacing: Theme.s2;
+                    Text {
+                        text: r.ask;
+                        color: Theme.text;
+                        font-size: Theme.fs-body;
+                        wrap: word-wrap;
+                        init => { root.r-ask = self.text; }
+                        changed text => { root.r-ask = self.text; }
+                    }
+                    HorizontalLayout {
+                        spacing: Theme.s2;
+                        alignment: end;
+                        Button {
+                            text: root.t.keep;
+                            enabled: root.active;
+                            clicked => { root.confirming = -1; }
+                            init => { root.p-no[i] = self.mid; }
+                            changed mid => { root.p-no[i] = self.mid; }
+                        }
+                        Button {
+                            text: root.t.delete;
+                            kind: ButtonKind.danger;
+                            enabled: root.active && !root.v.locked;
+                            clicked => { root.confirming = -1; root.forget(i); }
+                            init => { root.p-yes[i] = self.mid; }
+                            changed mid => { root.p-yes[i] = self.mid; }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

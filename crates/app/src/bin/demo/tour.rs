@@ -286,6 +286,415 @@ fn scene_step(scene: Scene, prefix: &str) -> Step {
     )
 }
 
+/// Types `text` into the field that has the keyboard, one key at a time.
+fn type_text(c: &Ctx, text: &str) {
+    for ch in text.chars() {
+        c.key(ch.to_string());
+    }
+}
+
+/// Empties the field that has the keyboard.
+fn clear_field(c: &Ctx) {
+    for _ in 0..80 {
+        c.key(Key::Backspace);
+        c.key(Key::Delete);
+    }
+}
+
+fn at(page: i32, id: &'static str, row: i32) -> Target {
+    Target::At(page, id, row)
+}
+
+fn route_names(c: &Ctx) -> Vec<String> {
+    c.snap().routes.iter().map(|r| r.name.clone()).collect()
+}
+
+/// The routes and trips pages (and a picture of the camera and settings pages): real clicks and keys, then the engine's
+/// snapshot is checked after each.
+fn page_steps() -> Vec<Step> {
+    let mut v = Vec::new();
+    v.push(step(
+        "back to the normal size",
+        |c| {
+            c.app.with_window(|w| w.set_size(LogicalSize::new(720.0, 520.0)));
+            ok()
+        },
+        |c| expect(c.size() == (720.0, 520.0), "size"),
+        None,
+    ));
+    v.push(step(
+        "routes page: list, chosen one marked, drawing",
+        |c| {
+            c.scene(Scene::Idle)?;
+            c.click(Target::Nav(1))
+        },
+        |c| {
+            expect(c.app.page() == 1 && !c.app.text_cut(), "page, or cut text")?;
+            expect(c.app.read(1, "record-enabled", 0) == "1", "record is locked")
+        },
+        Some("routes-1-list"),
+    ));
+    v.push(step(
+        "routes page: choose the second route from the list",
+        |c| {
+            *c.note.borrow_mut() = c.snap().settings.route.clone().unwrap_or_default();
+            let second = c.snap().routes[1].id.clone();
+            if second == *c.note.borrow() {
+                *c.note.borrow_mut() = String::new();
+            }
+            c.click(at(1, "row", 1))
+        },
+        |c| {
+            let snap = c.snap();
+            expect(
+                snap.settings.route == Some(snap.routes[1].id.clone()),
+                "the second route is not chosen",
+            )
+        },
+        Some("routes-2-chosen"),
+    ));
+    v.push(step(
+        "routes page: record a route (button)",
+        |c| c.click(at(1, "record", 0)),
+        |c| {
+            let snap = c.snap();
+            expect(
+                matches!(snap.phase, Phase::RecordingRoute { points, .. } if points >= 3),
+                "not recording, or fewer than 3 points",
+            )?;
+            expect(
+                c.app.read(1, "record-button", 0) == s::SAVE_ROUTE,
+                "the button is not Save",
+            )?;
+            expect(c.app.ship_marker().is_some(), "no ship on the drawing")
+        },
+        Some("routes-3-recording"),
+    ));
+    v.push(step(
+        "routes page: the ship moves on the drawing while recording",
+        |c| {
+            *c.note.borrow_mut() = format!("{:?}", c.app.ship_marker());
+            ok()
+        },
+        |c| {
+            expect(
+                format!("{:?}", c.app.ship_marker()) != *c.note.borrow(),
+                "the ship did not move",
+            )
+        },
+        None,
+    ));
+    v.push(step(
+        "routes page: type a Vietnamese name; snapshots do not overwrite it",
+        |c| {
+            c.click(at(1, "name", 0))?;
+            type_text(c, "Đường thử nghiệm ơ ả");
+            *c.note.borrow_mut() = c.app.applied().to_string();
+            ok()
+        },
+        |c| {
+            let before: u64 = c.note.borrow().parse().unwrap_or(0);
+            expect(c.app.applied() >= before + 3, "waiting for snapshots")?;
+            let typed = c.app.read(1, "name-text", 0);
+            expect(typed == "Đường thử nghiệm ơ ả", format!("typed text is {typed:?}"))
+        },
+        Some("routes-4-name-typed"),
+    ));
+    v.push(step(
+        "routes page: save with the typed name (button)",
+        |c| c.click(at(1, "record", 0)),
+        |c| {
+            expect(
+                route_names(c).contains(&"Đường thử nghiệm ơ ả".to_string()),
+                "the route was not saved",
+            )?;
+            expect(c.snap().phase == Phase::Idle, "still recording")
+        },
+        Some("routes-5-saved"),
+    ));
+    v.push(step(
+        "routes page: F8 records, F8 saves; an empty name gets the default",
+        |c| {
+            *c.note.borrow_mut() = s::new_route_name(c.snap().routes.len() + 1);
+            c.key(Key::F8);
+            ok()
+        },
+        |c| {
+            expect(
+                matches!(c.snap().phase, Phase::RecordingRoute { points, .. } if points >= 3),
+                "F8 did not record",
+            )
+        },
+        None,
+    ));
+    v.push(step(
+        "routes page: F8 inside the name field saves, and types nothing",
+        |c| {
+            c.click(at(1, "name", 0))?;
+            type_text(c, "Thử F8");
+            c.key(Key::F8);
+            ok()
+        },
+        |c| {
+            expect(
+                route_names(c).contains(&"Thử F8".to_string()),
+                "F8 did not save with the typed name",
+            )
+        },
+        None,
+    ));
+    v.push(step(
+        "routes page: F8 then F8 with no name uses the default name",
+        |c| {
+            *c.note.borrow_mut() = s::new_route_name(c.snap().routes.len() + 1);
+            c.key(Key::F8);
+            ok()
+        },
+        |c| {
+            expect(
+                matches!(c.snap().phase, Phase::RecordingRoute { points, .. } if points >= 3),
+                "F8 did not record",
+            )
+        },
+        None,
+    ));
+    v.push(step(
+        "routes page: save with an empty name",
+        |c| {
+            c.key(Key::F8);
+            ok()
+        },
+        |c| {
+            let want = c.note.borrow().clone();
+            expect(route_names(c).contains(&want), format!("no route named {want:?}"))
+        },
+        None,
+    ));
+    v.push(step(
+        "routes page: rename in place (typed Vietnamese name, Enter)",
+        |c| {
+            c.click(at(1, "rename", 0))?;
+            Ok(())
+        },
+        |c| expect(c.app.read(1, "rename-open", 0) == "1", "the rename field is not open"),
+        Some("routes-6-rename"),
+    ));
+    v.push(step(
+        "routes page: a rename to nothing is refused next to the field",
+        |c| {
+            let before = c.app.commands_sent();
+            clear_field(c);
+            c.key(Key::Return);
+            *c.note.borrow_mut() = before.to_string();
+            ok()
+        },
+        |c| {
+            expect(c.app.read(1, "rename-error", 0) == s::NAME_EMPTY, "no reason shown")?;
+            expect(
+                c.app.commands_sent().to_string() == *c.note.borrow(),
+                "a command was sent",
+            )
+        },
+        Some("routes-7-rename-error"),
+    ));
+    v.push(step(
+        "routes page: rename accepted",
+        |c| {
+            type_text(c, "Tên mới ữ");
+            c.key(Key::Return);
+            ok()
+        },
+        |c| expect(route_names(c).contains(&"Tên mới ữ".to_string()), "not renamed"),
+        None,
+    ));
+    v.push(step(
+        "routes page: delete asks first; keep cancels",
+        |c| {
+            *c.note.borrow_mut() = route_names(c).len().to_string();
+            c.click(at(1, "delete", 0))?;
+            ok()
+        },
+        |c| {
+            expect(
+                c.app.read(1, "confirm-open", 0) == "1" && c.app.read(1, "ask", 0).contains("Tên mới ữ"),
+                "no confirm step",
+            )
+        },
+        Some("routes-8-confirm"),
+    ));
+    v.push(step(
+        "routes page: keep",
+        |c| c.click(at(1, "confirm-no", 0)),
+        |c| {
+            expect(c.app.read(1, "confirm-open", 0) == "0", "confirm still open")?;
+            expect(
+                route_names(c).len().to_string() == *c.note.borrow(),
+                "a route was deleted",
+            )
+        },
+        None,
+    ));
+    v.push(step(
+        "routes page: delete confirmed",
+        |c| {
+            c.click(at(1, "delete", 0))?;
+            Ok(())
+        },
+        |c| expect(c.app.read(1, "confirm-open", 0) == "1", "no confirm step"),
+        None,
+    ));
+    v.push(step(
+        "routes page: yes",
+        |c| c.click(at(1, "confirm-yes", 0)),
+        |c| expect(!route_names(c).contains(&"Tên mới ữ".to_string()), "not deleted"),
+        None,
+    ));
+    v.push(step(
+        "routes page: locked while flying, and says why",
+        |c| {
+            *c.note.borrow_mut() = c.app.commands_sent().to_string();
+            c.scene(Scene::Flying)
+        },
+        |c| {
+            expect(
+                c.app.read(1, "hint", 0) == s::BUSY_WHY,
+                format!("no reason shown: {:?}", c.app.read(1, "hint", 0)),
+            )?;
+            expect(
+                c.app.read(1, "record-enabled", 0) == "0" && c.app.read(1, "delete-enabled", 0) == "0",
+                "not locked",
+            )
+        },
+        Some("routes-9-locked"),
+    ));
+    v.push(step(
+        "routes page: a click on a row while locked sends nothing",
+        |c| c.click(at(1, "row", 0)),
+        |c| {
+            expect(
+                c.app.commands_sent().to_string() == *c.note.borrow(),
+                "a command was sent",
+            )
+        },
+        None,
+    ));
+
+    // City trips.
+    v.push(step(
+        "trips page: both cities, counts, purpose line",
+        |c| {
+            c.scene(Scene::Idle)?;
+            c.click(Target::Nav(2))
+        },
+        |c| {
+            expect(c.app.page() == 2, "page")?;
+            expect(c.app.read(2, "purpose", 0).contains("thẻ ra vào"), "no purpose line")?;
+            expect(
+                c.snap().trips.len() == 2 && !c.app.read(2, "count", 0).is_empty(),
+                "rows",
+            )
+        },
+        Some("trips-1-list"),
+    ));
+    v.push(step(
+        "trips page: F7 records a trip",
+        |c| {
+            c.key(Key::F7);
+            ok()
+        },
+        |c| {
+            expect(
+                c.snap().phase == Phase::RecordingTrip && c.app.read(2, "record-button", 0) == s::GIVE_UP_TRIP,
+                "not recording",
+            )
+        },
+        Some("trips-2-recording"),
+    ));
+    v.push(step(
+        "trips page: give up (button)",
+        |c| c.click(at(2, "record", 0)),
+        |c| expect(c.snap().phase == Phase::Idle, "still recording"),
+        None,
+    ));
+    v.push(step(
+        "trips page: forget asks first; keep cancels",
+        |c| c.click(at(2, "forget", 0)),
+        |c| {
+            expect(
+                c.app.read(2, "confirm-open", 0) == "1" && c.app.read(2, "ask", 0).contains("1051"),
+                "no confirm",
+            )
+        },
+        Some("trips-3-confirm"),
+    ));
+    v.push(step(
+        "trips page: keep",
+        |c| c.click(at(2, "confirm-no", 0)),
+        |c| {
+            expect(
+                c.snap().trips[0].count > 0 && c.app.read(2, "confirm-open", 0) == "0",
+                "trip lost",
+            )
+        },
+        None,
+    ));
+    v.push(step(
+        "trips page: forget a city's trips",
+        |c| {
+            c.click(at(2, "forget", 0))?;
+            Ok(())
+        },
+        |c| expect(c.app.read(2, "confirm-open", 0) == "1", "no confirm"),
+        None,
+    ));
+    v.push(step(
+        "trips page: yes",
+        |c| c.click(at(2, "confirm-yes", 0)),
+        |c| {
+            expect(
+                c.snap().trips[0].count == 0 && c.app.read(2, "forget-enabled", 0) == "0",
+                "trips still there",
+            )
+        },
+        Some("trips-4-forgotten"),
+    ));
+    v.push(step(
+        "trips page: locked while flying",
+        |c| c.scene(Scene::Flying),
+        |c| {
+            expect(
+                c.app.read(2, "hint", 0) == s::BUSY_WHY && c.app.read(2, "record-enabled", 0) == "0",
+                "not locked",
+            )
+        },
+        Some("trips-5-locked"),
+    ));
+
+    // The other two pages, in a picture.
+    v.push(step(
+        "camera page",
+        |c| {
+            c.scene(Scene::Idle)?;
+            c.click(Target::Nav(3))
+        },
+        |c| expect(c.app.page() == 3 && !c.app.text_cut(), "page"),
+        Some("camera-1"),
+    ));
+    v.push(step(
+        "settings page",
+        |c| c.click(Target::Nav(4)),
+        |c| expect(c.app.page() == 4 && !c.app.text_cut(), "page"),
+        Some("settings-1"),
+    ));
+    v.push(step(
+        "back to the train view",
+        |c| c.click(Target::Nav(0)),
+        |c| expect(c.app.page() == 0, "page"),
+        None,
+    ));
+    v
+}
+
 fn steps() -> Vec<Step> {
     let mut v = Vec::new();
 
@@ -788,6 +1197,8 @@ fn steps() -> Vec<Step> {
         |c| expect(c.app.page() == 0, "the page did not change"),
         None,
     ));
+
+    v.extend(page_steps());
 
     // The demo strip, once.
     v.push(step(

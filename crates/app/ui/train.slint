@@ -18,6 +18,8 @@ export component TrainPage inherits Rectangle {
         cards: t0.value,
         nearest: root.missiles.length > 0 ? root.missiles[0].text : "",
     };
+    /// Where the fix button is (it is there only while Start is blocked by something the user can fix).
+    out property <Pt> fix-center: { x: -1px, y: -1px };
     out property <bool> text-cut: head.preferred-height > head.height + 1px || t0.cut || t1.cut || t2.cut;
     in property <Labels> t;
     in property <[string]> routes;
@@ -25,7 +27,9 @@ export component TrainPage inherits Rectangle {
     callback main-down();
     callback main-pressed();
     callback choose-route(int);
+    callback go(int);
     out property <Pt> main-center: main.mid;
+    out property <bool> scrolls: flick.content-height > flick.height + 1px;
     out property <bool> main-focused: main.has-focus;
     out property <Pt> select-center: select.mid;
     // The first two list items, so the tour can find the rest.
@@ -84,6 +88,18 @@ export component TrainPage inherits Rectangle {
                             color: Theme.text-dim;
                             font-size: Theme.fs-body;
                             overflow: elide;
+                        }
+                        if root.view.fix != "": HorizontalLayout {
+                            alignment: start;
+                            padding-top: Theme.s1;
+                            fix := Button {
+                                text: root.view.fix;
+                                kind: ButtonKind.primary;
+                                enabled: root.active;
+                                clicked => { root.go(root.view.fix-page); }
+                                init => { root.fix-center = self.mid; }
+                                changed mid => { root.fix-center = self.mid; }
+                            }
                         }
                         if root.view.has-progress: HorizontalLayout {
                             spacing: Theme.s3;

@@ -1,0 +1,129 @@
+// The camera page: three values of the game's view, each with its own on/off, a slider and a typed number.
+import { Theme } from "theme.slint";
+import { Tone, ButtonKind, Pt, Labels, CameraView, CamRow } from "types.slint";
+import { Button, Card, PageShell, Slider, TextField, Toggle } from "components.slint";
+
+export component CameraPage inherits Rectangle {
+    in property <bool> active;
+    in property <Labels> t;
+    in property <CameraView> v;
+    in property <[CamRow]> rows;
+    callback toggle(int, bool);
+    callback slide(int, float);
+    callback release(int);
+    callback commit(int, string);
+    callback normal();
+    pure callback check(int, string) -> string;
+    out property <bool> scrolls: shell.scrolls;
+    out property <bool> typing: typing-now;
+    property <bool> typing-now;
+    // Places and words of the rows, for the tour (each row reports itself).
+    property <[Pt]> p-toggle: [{ x: -1px, y: -1px }, { x: -1px, y: -1px }, { x: -1px, y: -1px }];
+    property <[Pt]> p-field: [{ x: -1px, y: -1px }, { x: -1px, y: -1px }, { x: -1px, y: -1px }];
+    property <[Pt]> p-slider: [{ x: -1px, y: -1px }, { x: -1px, y: -1px }, { x: -1px, y: -1px }];
+    property <[length]> p-slider-x: [0px, 0px, 0px];
+    property <[length]> p-slider-w: [0px, 0px, 0px];
+    property <[string]> r-text: ["", "", ""];
+    property <[string]> r-error: ["", "", ""];
+
+    public pure function where(id: string, i: int) -> Pt {
+        id == "toggle" ? p-toggle[i] :
+        id == "field" ? p-field[i] :
+        id == "slider" ? p-slider[i] :
+        id == "slider-start" ? { x: p-slider-x[i] + 9px, y: p-slider[i].y } :
+        id == "slider-end" ? { x: p-slider-x[i] + p-slider-w[i] - 9px, y: p-slider[i].y } :
+        id == "normal" ? normal-btn.mid :
+        { x: -1px, y: -1px }
+    }
+    public pure function read(id: string, i: int) -> string {
+        id == "text" ? r-text[i] :
+        id == "error" ? r-error[i] :
+        id == "note" ? note.text :
+        id == "on" ? (root.rows[i].on ? "1" : "0") :
+        id == "normal-enabled" ? (normal-btn.enabled ? "1" : "0") :
+        ""
+    }
+
+    shell := PageShell {
+        title: root.t.nav-camera;
+
+        Card {
+            min-height: col.min-height;
+            col := VerticalLayout {
+                padding: Theme.s4;
+                spacing: Theme.s4;
+                for r[i] in root.rows: VerticalLayout {
+                    spacing: Theme.s1;
+                    HorizontalLayout {
+                        spacing: Theme.s3;
+                        Toggle {
+                            text: r.name;
+                            checked: r.on;
+                            controlled: true;
+                            enabled: root.active;
+                            toggled(on) => { root.toggle(i, on); }
+                            init => { root.p-toggle[i] = self.mid; }
+                            changed mid => { root.p-toggle[i] = self.mid; }
+                        }
+                        TextField {
+                            right: true;
+                            horizontal-stretch: 0;
+                            preferred-width: 112px;
+                            min-width: 112px;
+                            max-width: 112px;
+                            value: r.text;
+                            suffix: r.unit;
+                            enabled: root.active;
+                            check(s) => { root.check(i, s) }
+                            commit(s) => { root.commit(i, s); }
+                            init => { root.p-field[i] = self.mid; }
+                            changed mid => { root.p-field[i] = self.mid; }
+                            changed text => { root.r-text[i] = self.text; }
+                            changed error => { root.r-error[i] = self.error; }
+                            changed has-focus => { root.typing-now = self.has-focus; }
+                        }
+                    }
+                    Slider {
+                        pos: r.pos;
+                        on: r.on;
+                        enabled: root.active;
+                        moved(p) => { root.slide(i, p); }
+                        released => { root.release(i); }
+                        init => { root.p-slider[i] = self.mid; root.p-slider-x[i] = self.track-x; root.p-slider-w[i] = self.track-w; }
+                        changed mid => { root.p-slider[i] = self.mid; root.p-slider-x[i] = self.track-x; root.p-slider-w[i] = self.track-w; }
+                    }
+                    Text {
+                        text: r.hint;
+                        color: Theme.text-dim;
+                        font-size: Theme.fs-caption;
+                        wrap: word-wrap;
+                    }
+                }
+            }
+        }
+
+        Rectangle {
+            background: root.v.held ? Theme.tone-soft(Tone.warn) : transparent;
+            border-radius: Theme.radius;
+            min-height: note.preferred-height + (root.v.held ? 2 * Theme.s2 : 0px);
+            note := Text {
+                x: root.v.held ? Theme.s3 : 0px;
+                width: parent.width - (root.v.held ? 2 * Theme.s3 : 0px);
+                text: root.v.note;
+                color: root.v.held ? Theme.warn : Theme.text-dim;
+                font-size: Theme.fs-body;
+                vertical-alignment: center;
+                wrap: word-wrap;
+            }
+        }
+
+        HorizontalLayout {
+            alignment: start;
+            normal-btn := Button {
+                text: root.t.cam-normal;
+                enabled: root.active;
+                clicked => { root.normal(); }
+            }
+        }
+    }
+}

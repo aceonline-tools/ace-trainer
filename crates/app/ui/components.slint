@@ -207,6 +207,8 @@ export component IconButton inherits Rectangle {
 
 export component Toggle inherits Rectangle {
     in-out property <bool> checked;
+    /// The owner keeps the state: a press only asks (`toggled` gets the new value) and `checked` is not changed here.
+    in property <bool> controlled: false;
     in property <string> text;
     in property <bool> enabled: true;
     callback toggled(bool);
@@ -256,8 +258,7 @@ export component Toggle inherits Rectangle {
                 if (e.repeat) {
                     return accept;
                 }
-                root.checked = !root.checked;
-                root.toggled(root.checked);
+                root.flip();
                 return accept;
             }
             return reject;
@@ -266,9 +267,14 @@ export component Toggle inherits Rectangle {
     TouchArea {
         enabled: root.enabled;
         mouse-cursor: pointer;
-        clicked => {
+        clicked => { root.flip(); }
+    }
+    function flip() {
+        if (!root.controlled) {
             root.checked = !root.checked;
             root.toggled(root.checked);
+        } else {
+            root.toggled(!root.checked);
         }
     }
 }
@@ -541,6 +547,281 @@ export component Tile inherits Rectangle {
             color: Theme.text-dim;
             font-size: Theme.fs-caption;
             overflow: elide;
+        }
+    }
+}
+
+/// A card: the surface the pages put their content on.
+export component Card inherits Rectangle {
+    background: Theme.surface;
+    border-radius: Theme.radius-card;
+    border-width: 1px;
+    border-color: Theme.border;
+}
+
+/// A text field. `value` is the truth (from the engine). What is typed is kept until it is accepted (Enter or leaving
+/// the field) or dropped (Esc); a new `value` never overwrites typing. A wrong text shows its reason under the field
+/// and is never sent: `check` is a pure function that returns the reason, or "".
+export component TextField inherits Rectangle {
+    in property <string> value;
+    in property <string> placeholder;
+    in property <string> suffix;
+    in property <bool> enabled: true;
+    in property <bool> right: false;
+    /// Leaving the field with a valid text accepts it (settings). Off where only Enter or a button should act.
+    in property <bool> commit-on-leave: true;
+    /// Show the reason as soon as something is typed (else only after the text was accepted or left).
+    pure callback check(string) -> string;
+    callback commit(string);
+    callback cancel();
+    callback edited();
+    out property <bool> has-focus: input.has-focus;
+    out property <string> text: input.text;
+    out property <string> error: root.dirty ? root.check(input.text) : "";
+    out property <bool> dirty;
+    out property <Pt> mid: { x: input-box.absolute-position.x + input-box.width / 2, y: input-box.absolute-position.y + input-box.height / 2 };
+    /// The reason is under the field, in the field's own height: the owner reserves nothing.
+    min-height: Theme.control-h + (root.error != "" ? 20px : 0px);
+    preferred-width: 120px;
+
+    public function select-all() { input.select-all(); }
+    public function focus-field() { input.focus(); }
+    /// Accept what is typed now (a button next to the field does this).
+    public function submit() { root.take(); }
+    /// Drop what was typed and show `value` again.
+    public function reset() { root.dirty = false; input.text = root.value; }
+    /// Replace the text as if typed.
+    public function type-text(t: string) { input.text = t; root.dirty = true; root.edited(); }
+    changed value => { if (!root.dirty) { input.text = root.value; } }
+    changed enabled => { if (!root.enabled) { root.dirty = false; input.text = root.value; } }
+    init => { input.text = root.value; }
+
+    function take() {
+        if (root.check(input.text) == "") {
+            root.dirty = false;
+            root.commit(input.text);
+        }
+    }
+
+    VerticalLayout {
+        spacing: 2px;
+        input-box := Rectangle {
+            height: Theme.control-h;
+            border-radius: Theme.radius;
+            border-width: 1px;
+            border-color: root.error != "" ? Theme.danger : input.has-focus ? Theme.accent : Theme.border;
+            background: root.enabled ? Theme.bg : Theme.surface;
+            opacity: root.enabled ? 1 : 0.55;
+            HorizontalLayout {
+                padding-left: Theme.s3;
+                padding-right: Theme.s3;
+                spacing: Theme.s2;
+                Rectangle {
+                    FocusScope {
+                        focus-on-tab-navigation: false;
+                        focus-on-click: false;
+                        enabled: root.enabled;
+                        capture-key-pressed(e) => {
+                            if (e.text == Key.Escape) {
+                                root.dirty = false;
+                                input.text = root.value;
+                                root.cancel();
+                                return accept;
+                            }
+                            return reject;
+                        }
+                        input := TextInput {
+                            width: parent.width;
+                            height: parent.height;
+                            enabled: root.enabled;
+                            color: Theme.text;
+                            font-size: Theme.fs-body;
+                            vertical-alignment: center;
+                            horizontal-alignment: root.right ? TextHorizontalAlignment.right : TextHorizontalAlignment.left;
+                            selection-background-color: Theme.accent.with-alpha(0.45);
+                            selection-foreground-color: Theme.text;
+                            single-line: true;
+                            edited => { root.dirty = true; root.edited(); }
+                            accepted => { root.take(); }
+                        }
+                    }
+                    Text {
+                        visible: input.text == "";
+                        text: root.placeholder;
+                        color: Theme.text-dim;
+                        font-size: Theme.fs-body;
+                        vertical-alignment: center;
+                        horizontal-alignment: root.right ? TextHorizontalAlignment.right : TextHorizontalAlignment.left;
+                        overflow: elide;
+                        width: parent.width;
+                        height: parent.height;
+                    }
+                }
+                if root.suffix != "": Text {
+                    text: root.suffix;
+                    color: Theme.text-dim;
+                    font-size: Theme.fs-body;
+                    vertical-alignment: center;
+                }
+            }
+        }
+        if root.error != "": Text {
+            text: root.error;
+            color: Theme.danger;
+            font-size: Theme.fs-caption;
+            overflow: elide;
+            height: 18px;
+        }
+    }
+    changed has-focus => {
+        if (!input.has-focus) {
+            if (root.dirty && root.commit-on-leave) { root.take(); } else if (!root.dirty) { input.text = root.value; }
+        }
+    }
+}
+
+/// A slider from 0 to 1. The owner maps it to a number. `moved` is sent on each change while it is dragged or keys are
+/// used; `released` once at the end of a drag.
+export component Slider inherits Rectangle {
+    in property <float> pos;
+    in property <bool> on: true;
+    in property <bool> enabled: true;
+    callback moved(float);
+    callback released();
+    out property <bool> has-focus: fs.has-focus;
+    out property <Pt> mid: { x: root.absolute-position.x + root.width / 2, y: root.absolute-position.y + root.height / 2 };
+    out property <length> track-x: root.absolute-position.x;
+    out property <length> track-w: root.width;
+    property <length> knob: 18px;
+    property <float> p: min(1.0, max(0.0, root.pos));
+
+    height: Theme.control-h;
+    opacity: root.enabled ? 1 : 0.5;
+
+    Rectangle {
+        x: 0px;
+        y: (parent.height - self.height) / 2;
+        width: parent.width;
+        height: 4px;
+        border-radius: 2px;
+        background: Theme.border;
+        Rectangle {
+            x: 0px;
+            y: 0px;
+            width: root.knob / 2 + (parent.width - root.knob) * root.p;
+            height: parent.height;
+            border-radius: 2px;
+            background: root.on ? Theme.accent : Theme.text-dim;
+        }
+    }
+    Rectangle {
+        x: (root.width - root.knob) * root.p;
+        y: (parent.height - self.height) / 2;
+        width: root.knob;
+        height: root.knob;
+        border-radius: root.knob / 2;
+        background: root.on ? Theme.accent : Theme.text-dim;
+        border-width: touch.pressed ? 4px : touch.has-hover ? 3px : 0px;
+        border-color: (root.on ? Theme.accent : Theme.text-dim).with-alpha(0.35);
+        Ring { w: parent.width; h: parent.height; shown: fs.has-focus; r: root.knob / 2; }
+    }
+    fs := FocusScope {
+        enabled: root.enabled;
+        focus-on-click: false;
+        key-pressed(e) => {
+            if (e.text == Key.RightArrow || e.text == Key.UpArrow) {
+                root.moved(min(1.0, root.p + (e.modifiers.shift ? 0.1 : 0.01)));
+                return accept;
+            }
+            if (e.text == Key.LeftArrow || e.text == Key.DownArrow) {
+                root.moved(max(0.0, root.p - (e.modifiers.shift ? 0.1 : 0.01)));
+                return accept;
+            }
+            return reject;
+        }
+        key-released(e) => {
+            if (e.text == Key.RightArrow || e.text == Key.UpArrow || e.text == Key.LeftArrow || e.text == Key.DownArrow) {
+                root.released();
+                return accept;
+            }
+            return reject;
+        }
+    }
+    touch := TouchArea {
+        enabled: root.enabled;
+        mouse-cursor: pointer;
+        function set-from(x: length) {
+            root.moved(min(1.0, max(0.0, (x - root.knob / 2) / (root.width - root.knob))));
+        }
+        pointer-event(e) => {
+            if (e.button == PointerEventButton.left && e.kind == PointerEventKind.down) {
+                self.set-from(self.mouse-x);
+            }
+            if (e.button == PointerEventButton.left && e.kind == PointerEventKind.up) {
+                root.released();
+            }
+        }
+        moved => {
+            if (self.pressed) {
+                self.set-from(self.mouse-x);
+            }
+        }
+    }
+}
+
+/// The frame of a page: a title, and a scroll area that shows its bar only when the content is taller than the page.
+export component PageShell inherits Rectangle {
+    in property <string> title;
+    in property <string> note;
+    /// The content is taller than the page.
+    out property <bool> scrolls: flick.content-height > flick.height + 1px;
+    out property <length> scroll-y: -flick.content-y;
+    public function scroll-to(y: length) { flick.content-y = -max(0px, min(y, flick.content-height - flick.height)); }
+    Rectangle {
+        Rectangle {
+            x: parent.width - 6px;
+            y: 2px + (parent.height - 4px) * (-flick.content-y / flick.content-height);
+            width: 3px;
+            height: (parent.height - 4px) * min(1.0, flick.height / flick.content-height);
+            border-radius: 2px;
+            background: Theme.border;
+            visible: root.scrolls;
+        }
+        flick := Flickable {
+            x: 0px;
+            y: 0px;
+            width: parent.width;
+            height: parent.height;
+            VerticalLayout {
+                padding: Theme.s4;
+                padding-left: Theme.s5;
+                padding-right: Theme.s5;
+                spacing: Theme.s3;
+                alignment: start;
+                HorizontalLayout {
+                    spacing: Theme.s3;
+                    Text {
+                        text: root.title;
+                        color: Theme.text;
+                        font-size: Theme.fs-title;
+                        font-weight: 700;
+                        vertical-alignment: center;
+                        overflow: elide;
+                        min-width: 0px;
+                    }
+                    Text {
+                        text: root.note;
+                        color: Theme.text-dim;
+                        font-size: Theme.fs-caption;
+                        horizontal-alignment: right;
+                        vertical-alignment: center;
+                        overflow: elide;
+                        min-width: 0px;
+                        horizontal-stretch: 0;
+                    }
+                }
+                @children
+            }
         }
     }
 }

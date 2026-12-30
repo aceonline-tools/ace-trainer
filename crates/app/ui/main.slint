@@ -1,38 +1,12 @@
 // The big window: navigation on the left, one page on the right.
 import { Theme } from "theme.slint";
-import { Pt, View, Labels, MissileRow, Shown } from "types.slint";
+import { Pt, View, Labels, MissileRow, Shown, RoutesView, RouteRow, MapGeom, Ship2d, TripsView, TripRow, CameraView, CamRow, SettingsView, StepRow, LogRow } from "types.slint";
 import { Button, NavItem } from "components.slint";
 import { TrainPage } from "train.slint";
-
-component Soon inherits Rectangle {
-    in property <string> title;
-    in property <string> line;
-    in property <string> tag;
-    VerticalLayout {
-        padding: Theme.s5;
-        spacing: Theme.s3;
-        alignment: start;
-        Text {
-            text: root.title;
-            color: Theme.text;
-            font-size: Theme.fs-display;
-            font-weight: 700;
-            overflow: elide;
-        }
-        Text {
-            text: root.tag;
-            color: Theme.accent;
-            font-size: Theme.fs-caption;
-            font-weight: 700;
-        }
-        Text {
-            text: root.line;
-            color: Theme.text-dim;
-            font-size: Theme.fs-body;
-            wrap: word-wrap;
-        }
-    }
-}
+import { RoutesPage } from "routes.slint";
+import { TripsPage } from "trips.slint";
+import { CameraPage } from "camera.slint";
+import { SettingsPage } from "settings.slint";
 
 export component MainWindow inherits Window {
     title: "AceTrainer";
@@ -51,10 +25,47 @@ export component MainWindow inherits Window {
     callback main-pressed();
     callback choose-route(int);
     callback enter-mini();
+    /// A hotkey of the game (Home, F7, F8, F10) was pressed. True: it was used, and the key goes no further.
+    callback hotkey(string, bool) -> bool;
+    callback page-changed(int);
+    callback go-page(int);
+    callback go-step(int);
+    in property <RoutesView> routes-view;
+    in property <[RouteRow]> route-rows;
+    in property <MapGeom> map;
+    in property <Ship2d> ship2d;
+    callback route-record();
+    callback route-rename(string);
+    callback route-delete();
+    pure callback check-name(string, bool) -> string;
+    in property <TripsView> trips-view;
+    in property <[TripRow]> trip-rows;
+    callback trip-record();
+    callback trip-forget(int);
+    in property <CameraView> camera-view;
+    in property <[CamRow]> cam-rows;
+    callback cam-toggle(int, bool);
+    callback cam-slide(int, float);
+    callback cam-release(int);
+    callback cam-commit(int, string);
+    callback cam-normal();
+    pure callback cam-check(int, string) -> string;
+    in property <SettingsView> settings-view;
+    in property <[StepRow]> step-rows;
+    in property <[LogRow]> log-rows;
+    in property <[string]> overlay-names;
+    callback set-id(string);
+    callback set-limit(string);
+    callback set-cards(bool);
+    callback set-overlay(int);
+    callback copy-report();
+    pure callback check-id(string) -> string;
+    pure callback check-limit(string) -> string;
 
     // Where things are, for the tour (see crates/app/src/bin/demo/tour.rs).
     out property <Pt> main-center: train.main-center;
     out property <bool> main-focused: train.main-focused;
+    out property <Pt> fix-center: train.fix-center;
     out property <Pt> select-center: train.select-center;
     out property <Pt> select-item-0: train.select-item-0;
     out property <Pt> select-item-1: train.select-item-1;
@@ -62,6 +73,21 @@ export component MainWindow inherits Window {
     out property <bool> text-cut: train.text-cut;
     out property <Shown> shown: train.shown;
     out property <Pt> min-size: { x: root.min-width, y: root.min-height };
+    /// What the name field or another text field of the page is being typed in (Home then moves the cursor).
+    out property <bool> typing: routes.typing || camera.typing || settings.typing;
+    out property <string> typed-name: routes.typed-name;
+    out property <bool> page-scrolls: page == 1 ? routes.scrolls : page == 2 ? trips.scrolls : page == 3 ? camera.scrolls : page == 4 ? settings.scrolls : train.scrolls;
+    out property <bool> page-text-cut: page == 0 ? train.text-cut : page == 1 ? routes.text-cut : false;
+    public pure function where(page: int, id: string, i: int) -> Pt {
+        page == 1 ? routes.where(id, i) : page == 2 ? trips.where(id, i) : page == 3 ? camera.where(id, i) : page == 4 ? settings.where(id, i) : { x: -1px, y: -1px }
+    }
+    public pure function read(page: int, id: string, i: int) -> string {
+        page == 1 ? routes.read(id) : page == 2 ? trips.read(id, i) : page == 3 ? camera.read(id, i) : page == 4 ? settings.read(id) : ""
+    }
+    public function copy-text(text: string) { settings.copy-text(text); }
+    public function paste-text() -> string { return settings.paste-text(); }
+    public function focus-id() { settings.focus-id(); }
+    changed page => { root.page-changed(root.page); }
     public pure function nav-center(i: int) -> Pt {
         i == 0 ? n0.mid : i == 1 ? n1.mid : i == 2 ? n2.mid : i == 3 ? n3.mid : n4.mid
     }
@@ -69,17 +95,21 @@ export component MainWindow inherits Window {
         i == 0 ? t.nav-train : i == 1 ? t.nav-routes : i == 2 ? t.nav-trips : i == 3 ? t.nav-camera : t.nav-settings
     }
 
-    // The keys of the game's hotkeys also work here, so the labels on the button are true.
-    FocusScope {
+    // The keys of the game's hotkeys also work here, so the labels on the buttons are true. The F keys are taken
+    // before a text field sees them (they never go into the text); Home is taken only if nothing used it, so in a
+    // text field it moves the cursor.
+    keys := FocusScope {
         focus-on-tab-navigation: false;
         init => { self.focus(); }
+        capture-key-pressed(e) => {
+            if (e.text == Key.F7 || e.text == Key.F8 || e.text == Key.F10) {
+                return root.hotkey(e.text, e.repeat) ? accept : reject;
+            }
+            return reject;
+        }
         key-pressed(e) => {
-            if (root.page == 0 && root.view.button-enabled && e.text == root.view.hotkey-key) {
-                if (!e.repeat) {
-                    root.main-down();
-                    root.main-pressed();
-                }
-                return accept;
+            if (e.text == Key.Home) {
+                return root.hotkey(e.text, e.repeat) ? accept : reject;
             }
             return reject;
         }
@@ -110,7 +140,6 @@ export component MainWindow inherits Window {
                 n3 := NavItem { icon: 3; text: root.t.nav-camera; active: root.page == 3; clicked => { root.page = 3; } }
                 n4 := NavItem { icon: 4; text: root.t.nav-settings; active: root.page == 4; clicked => { root.page = 4; } }
                 Rectangle { }
-                // T5: the About place (AboutSlint) goes in the settings page, under the log.
                 mini := Button {
                     icon: 5;
                     text: root.t.mini;
@@ -130,11 +159,62 @@ export component MainWindow inherits Window {
                 main-down => { root.main-down(); }
                 main-pressed => { root.main-pressed(); }
                 choose-route(i) => { root.choose-route(i); }
+                go(p) => { root.go-page(p); }
             }
-            if root.page != 0: Soon {
-                title: root.page-title(root.page);
-                tag: root.t.soon-title;
-                line: root.t.soon-line;
+            routes := RoutesPage {
+                visible: root.page == 1;
+                active: root.page == 1;
+                room: root.width - 152px;
+                t: root.t;
+                v: root.routes-view;
+                rows: root.route-rows;
+                map: root.map;
+                ship: root.ship2d;
+                record => { root.route-record(); }
+                refocus => { keys.focus(); }
+                choose(i) => { root.choose-route(i); }
+                rename(n) => { root.route-rename(n); }
+                delete => { root.route-delete(); }
+                check-name(s, empty-ok) => { root.check-name(s, empty-ok) }
+            }
+            trips := TripsPage {
+                visible: root.page == 2;
+                active: root.page == 2;
+                t: root.t;
+                v: root.trips-view;
+                rows: root.trip-rows;
+                record => { root.trip-record(); }
+                forget(i) => { root.trip-forget(i); }
+            }
+            camera := CameraPage {
+                visible: root.page == 3;
+                active: root.page == 3;
+                t: root.t;
+                v: root.camera-view;
+                rows: root.cam-rows;
+                toggle(i, on) => { root.cam-toggle(i, on); }
+                slide(i, p) => { root.cam-slide(i, p); }
+                release(i) => { root.cam-release(i); }
+                commit(i, s) => { root.cam-commit(i, s); }
+                normal => { root.cam-normal(); }
+                check(i, s) => { root.cam-check(i, s) }
+            }
+            settings := SettingsPage {
+                visible: root.page == 4;
+                active: root.page == 4;
+                t: root.t;
+                v: root.settings-view;
+                steps: root.step-rows;
+                log: root.log-rows;
+                overlay-names: root.overlay-names;
+                go(i) => { root.go-step(i); }
+                set-id(s) => { root.set-id(s); }
+                set-limit(s) => { root.set-limit(s); }
+                set-cards(on) => { root.set-cards(on); }
+                set-overlay(i) => { root.set-overlay(i); }
+                copy-report => { root.copy-report(); }
+                check-id(s) => { root.check-id(s) }
+                check-limit(s) => { root.check-limit(s) }
             }
         }
     }

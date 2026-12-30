@@ -2,6 +2,8 @@
 //! The demo binary (`src/bin/demo/`) is the one that picks an engine.
 
 pub mod app;
+pub mod map;
+pub mod pages;
 pub mod strings;
 pub mod view;
 

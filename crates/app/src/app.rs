@@ -1,12 +1,27 @@
 //! Owns the windows and the traffic between them and the engine. Only one of the big window and the mini
 //! window exists at a time: the other is dropped, so the big window's memory is given back in mini mode.
 
+use crate::map::{self, Drawing};
+use crate::pages;
 use crate::view::{self, MISSILE_ROWS};
-use crate::{Labels, MainWindow, MiniWindow, MissileRow, Pt, Shown, View, strings as s};
-use acetrainer_core::{Command, Engine, MainButton, Sink, Snapshot};
-use slint::{CloseRequestResponse, ComponentHandle, Model, PhysicalPosition, SharedString, VecModel};
+use crate::{
+    CamRow, CameraView, Labels, LogRow, MainWindow, MapGeom, MiniWindow, MissileRow, Pt, RouteRow, RoutesView,
+    SettingsView, Ship2d, Shown, StepRow, TripRow, TripsView, View, strings as s,
+};
+use acetrainer_core::{CameraValue, Command, Engine, MainButton, Phase, Shared, Sink, Snapshot};
+use slint::{CloseRequestResponse, ComponentHandle, Model, PhysicalPosition, SharedString, Timer, TimerMode, VecModel};
 use std::cell::{Cell, RefCell};
 use std::rc::{Rc, Weak};
+use std::time::{Duration, Instant};
+
+/// The engine can use about ten camera numbers a second; a dragged slider sends no more than that.
+const CAMERA_EVERY: Duration = Duration::from_millis(100);
+/// How long the copy button says "copied".
+const COPIED_FOR: Duration = Duration::from_millis(1500);
+/// The recorded path is kept at about this many points while a route is recorded.
+const TRAIL_MAX: usize = 400;
+
+mod ui_pages;
 
 thread_local!(static APP: RefCell<Option<App>> = const { RefCell::new(None) });
 
@@ -34,6 +49,35 @@ pub enum Target {
     EnterMini,
     LeaveMini,
     MiniDrag,
+    /// The button that fixes what blocks Start (main view).
+    Fix,
+    /// A part of a page: its page number, its name in the page's `where` function, and a row.
+    At(i32, &'static str, i32),
+}
+
+/// What was last put into the page that is shown, so only what differs is set again.
+#[derive(Default)]
+struct PageCache {
+    routes_view: Option<RoutesView>,
+    routes_key: Option<(Shared<acetrainer_core::RouteInfo>, Option<String>)>,
+    map_key: Option<MapKey>,
+    drawing: Option<Drawing>,
+    ship: Option<Ship2d>,
+    trips_view: Option<TripsView>,
+    trip_rows: Vec<TripRow>,
+    camera_view: Option<CameraView>,
+    cam_rows: Vec<CamRow>,
+    settings_view: Option<SettingsView>,
+    steps: Vec<StepRow>,
+    log_key: Option<Shared<acetrainer_core::LogLine>>,
+}
+
+/// What the drawing was made from.
+#[derive(PartialEq)]
+enum MapKey {
+    Nothing,
+    Route(String, Shared<[f64; 3]>),
+    Trail(usize, [f64; 3]),
 }
 
 #[derive(Clone)]
@@ -41,7 +85,7 @@ pub struct App(Rc<Inner>);
 
 struct Inner {
     me: Weak<Inner>,
-    engine: Rc<dyn Engine>,
+    engine: RefCell<Rc<dyn Engine>>,
     main: RefCell<Option<MainWindow>>,
     mini: RefCell<Option<MiniWindow>>,
     last: RefCell<Snapshot>,
@@ -59,6 +103,23 @@ struct Inner {
     /// The main button's action when the pointer or key went down; the press counts only if it is still the same.
     armed: Cell<Option<MainButton>>,
     last_routes: RefCell<acetrainer_core::Shared<acetrainer_core::RouteInfo>>,
+    cache: RefCell<PageCache>,
+    route_rows: Rc<VecModel<RouteRow>>,
+    trip_rows: Rc<VecModel<TripRow>>,
+    cam_rows: Rc<VecModel<CamRow>>,
+    step_rows: Rc<VecModel<StepRow>>,
+    log_rows: Rc<VecModel<LogRow>>,
+    /// The path flown by hand while a route is recorded, from the ship's positions.
+    trail: RefCell<Vec<[f64; 3]>>,
+    /// A camera number just asked for that no snapshot has shown yet.
+    want: Cell<[Option<f64>; 3]>,
+    /// A dragged slider: the value that waits for its turn, when the last one was sent, and the one timer.
+    cam_pending: Cell<Option<(usize, f64)>>,
+    cam_sent_at: Cell<Option<Instant>>,
+    cam_timer: Timer,
+    /// "Copied" shows on the copy button until this timer ends.
+    copied: Cell<bool>,
+    copied_timer: Timer,
     last_missiles: RefCell<Vec<acetrainer_core::Missile>>,
     /// Where the window that was closed stood, so the next one opens there.
     position: Cell<Option<PhysicalPosition>>,
@@ -69,7 +130,7 @@ impl App {
     pub fn install(engine: Rc<dyn Engine>) -> App {
         let app = App(Rc::new_cyclic(|me| Inner {
             me: me.clone(),
-            engine,
+            engine: RefCell::new(engine),
             main: RefCell::new(None),
             mini: RefCell::new(None),
             last: RefCell::new(Snapshot::default()),
@@ -83,6 +144,19 @@ impl App {
             sent: Cell::new(0),
             armed: Cell::new(None),
             last_routes: RefCell::default(),
+            cache: RefCell::default(),
+            route_rows: Rc::new(VecModel::default()),
+            trip_rows: Rc::new(VecModel::default()),
+            cam_rows: Rc::new(VecModel::default()),
+            step_rows: Rc::new(VecModel::default()),
+            log_rows: Rc::new(VecModel::default()),
+            trail: RefCell::default(),
+            want: Cell::new([None; 3]),
+            cam_pending: Cell::new(None),
+            cam_sent_at: Cell::new(None),
+            cam_timer: Timer::default(),
+            copied: Cell::new(false),
+            copied_timer: Timer::default(),
             last_missiles: RefCell::default(),
             position: Cell::new(None),
         }));
@@ -93,8 +167,45 @@ impl App {
 
     pub fn apply(&self, snapshot: Snapshot) {
         self.0.applied.set(self.0.applied.get() + 1);
+        self.follow_trail(&snapshot);
+        self.clear_wanted(&snapshot);
         *self.0.last.borrow_mut() = snapshot;
         self.refresh();
+    }
+
+    /// While a route is recorded, remember where the ship went (for the live drawing); forget it afterwards.
+    fn follow_trail(&self, snapshot: &Snapshot) {
+        let mut trail = self.0.trail.borrow_mut();
+        if !matches!(snapshot.phase, Phase::RecordingRoute { .. }) {
+            trail.clear();
+            return;
+        }
+        let Some(ship) = snapshot.ship else { return };
+        let far = trail
+            .last()
+            .is_none_or(|p| (0..3).map(|i| (p[i] - ship.pos[i]).powi(2)).sum::<f64>() >= 1.0);
+        if far {
+            trail.push(ship.pos);
+        }
+        if trail.len() > TRAIL_MAX {
+            // Every second point goes; the shape stays.
+            let mut n = 0;
+            trail.retain(|_| {
+                n += 1;
+                n % 2 == 1
+            });
+        }
+    }
+
+    /// A camera number that came back in a snapshot is no longer "just asked for".
+    fn clear_wanted(&self, snapshot: &Snapshot) {
+        let mut want = self.0.want.get();
+        for (i, w) in want.iter_mut().enumerate() {
+            if *w == Some(pages::held(snapshot, i).number) {
+                *w = None;
+            }
+        }
+        self.0.want.set(want);
     }
 
     pub fn applied(&self) -> u64 {
@@ -162,7 +273,7 @@ impl App {
     /// Some text of the live window is cut with "..." (headline, figures).
     pub fn text_cut(&self) -> bool {
         if let Some(w) = self.0.main.borrow().as_ref() {
-            return w.get_text_cut();
+            return w.get_page_text_cut();
         }
         self.0.mini.borrow().as_ref().is_some_and(|w| w.get_text_cut())
     }
@@ -191,6 +302,8 @@ impl App {
                     })
                 }
                 Target::EnterMini => pt(w.get_mini_center()),
+                Target::Fix => pt(w.get_fix_center()).filter(|p| p.0 >= 0.0),
+                Target::At(page, id, i) => pt(w.invoke_where(page, id.into(), i)).filter(|p| p.0 >= 0.0),
                 Target::LeaveMini | Target::MiniDrag => None,
             };
         }
@@ -202,6 +315,62 @@ impl App {
             Target::MiniDrag => pt(w.get_drag_center()),
             _ => None,
         }
+    }
+
+    /// What a part of a page shows now, read back from the live window (empty if it is not there).
+    pub fn read(&self, page: i32, id: &str, row: i32) -> String {
+        self.0
+            .main
+            .borrow()
+            .as_ref()
+            .map(|w| w.invoke_read(page, id.into(), row).to_string())
+            .unwrap_or_default()
+    }
+
+    /// Where the ship is drawn on the route page, as fractions of the drawing, if it is drawn.
+    pub fn ship_marker(&self) -> Option<(f32, f32)> {
+        let main = self.0.main.borrow();
+        let ship = main.as_ref()?.get_ship2d();
+        ship.on.then_some((ship.x, ship.y))
+    }
+
+    /// The first (newest) line of the log list as shown: time and text.
+    pub fn log_first(&self) -> Option<(String, String)> {
+        let row = self.0.log_rows.row_data(0)?;
+        Some((row.time.to_string(), row.text.to_string()))
+    }
+
+    /// Replaces the engine (the tour restarts it on the same or on another folder). Commands go to the new one.
+    pub fn set_engine(&self, engine: Rc<dyn Engine>) {
+        // `engine` is behind an `Rc` that is not shared with a cell, so the field is a `RefCell`.
+        *self.0.engine.borrow_mut() = engine;
+        *self.0.last.borrow_mut() = Snapshot::default();
+    }
+
+    /// The page that shows is taller than the window (so it scrolls).
+    pub fn page_scrolls(&self) -> bool {
+        self.0.main.borrow().as_ref().is_some_and(|w| w.get_page_scrolls())
+    }
+
+    /// A text field has the keyboard.
+    pub fn typing(&self) -> bool {
+        self.0.main.borrow().as_ref().is_some_and(|w| w.get_typing())
+    }
+
+    /// Puts `text` on the clipboard, and reads the clipboard (the tour keeps and restores what the user had there).
+    pub fn clipboard_set(&self, text: &str) {
+        if let Some(w) = self.0.main.borrow().as_ref() {
+            w.invoke_copy_text(text.into());
+        }
+    }
+
+    pub fn clipboard_get(&self) -> String {
+        self.0
+            .main
+            .borrow()
+            .as_ref()
+            .map(|w| w.invoke_paste_text().to_string())
+            .unwrap_or_default()
     }
 
     /// The smallest size the big window allows, in logical pixels.
@@ -248,11 +417,13 @@ impl App {
                 }
             }
         });
+        self.wire_pages(&w);
         w.window().on_close_requested(self.close_handler());
         if let Some(p) = inner.position.get() {
             w.window().set_position(p);
         }
         *inner.shown.borrow_mut() = None;
+        *inner.cache.borrow_mut() = PageCache::default();
         *inner.main.borrow_mut() = Some(w);
         self.refresh();
         let _ = self.0.main.borrow().as_ref().expect("just set").show();
@@ -338,14 +509,14 @@ impl App {
             MainButton::GiveUpTrip => Command::CancelRecordingTrip,
         };
         self.0.sent.set(self.0.sent.get() + 1);
-        self.0.engine.send(command);
+        self.0.engine.borrow().send(command);
     }
 
     fn choose_route(&self, index: i32) {
         let ids = self.0.route_ids.borrow();
         if let Some(id) = usize::try_from(index).ok().and_then(|i| ids.get(i)) {
             self.0.sent.set(self.0.sent.get() + 1);
-            self.0.engine.send(Command::ChooseRoute(Some(id.clone())));
+            self.0.engine.borrow().send(Command::ChooseRoute(Some(id.clone())));
         }
     }
 
@@ -375,7 +546,8 @@ impl App {
         }
         let new = view::view(&snapshot);
         if inner.shown.borrow().as_ref() == Some(&new) {
-            return;
+            drop(snapshot);
+            return self.refresh_page();
         }
         if let Some(w) = inner.main.borrow().as_ref() {
             w.set_view(new.clone());
@@ -384,6 +556,8 @@ impl App {
             w.set_view(new.clone());
         }
         *inner.shown.borrow_mut() = Some(new);
+        drop(snapshot);
+        self.refresh_page();
     }
 }
 
@@ -422,5 +596,38 @@ fn labels() -> Labels {
         missiles: s::MISSILES.into(),
         no_missiles: s::NO_MISSILES.into(),
         progress: s::PROGRESS.into(),
+        record_route: s::RECORD_ROUTE.into(),
+        route_name: s::ROUTE_NAME.into(),
+        route_list: s::ROUTE_LIST.into(),
+        no_routes_help: s::NO_ROUTES_HELP.into(),
+        start_point: s::START_POINT.into(),
+        end_point: s::END_POINT.into(),
+        ship: s::SHIP.into(),
+        rename: s::RENAME.into(),
+        delete: s::DELETE.into(),
+        save_name: s::SAVE_NAME.into(),
+        cancel: s::CANCEL.into(),
+        keep: s::KEEP.into(),
+        chosen: s::CHOSEN.into(),
+        trips_purpose: s::TRIPS_PURPOSE.into(),
+        forget_trip: s::FORGET_TRIP.into(),
+        cam_normal: s::CAM_NORMAL.into(),
+        setup_title: s::SETUP_TITLE.into(),
+        setup_next: s::SETUP_NEXT.into(),
+        general: s::GENERAL.into(),
+        character_id: s::CHARACTER_ID.into(),
+        character_id_hint: s::CHARACTER_ID_HINT.into(),
+        return_limit: s::RETURN_LIMIT.into(),
+        return_limit_hint: s::RETURN_LIMIT_HINT.into(),
+        use_cards: s::USE_CARDS.into(),
+        use_cards_hint: s::USE_CARDS_HINT.into(),
+        overlay: s::OVERLAY.into(),
+        log_title: s::LOG_TITLE.into(),
+        log_hint: s::LOG_HINT.into(),
+        log_empty: s::LOG_EMPTY.into(),
+        copy_hint: s::COPY_HINT.into(),
+        about: s::ABOUT.into(),
+        about_line: s::ABOUT_LINE.into(),
+        version: s::version().into(),
     }
 }

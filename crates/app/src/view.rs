@@ -49,6 +49,9 @@ pub fn view(snapshot: &Snapshot) -> View {
         .and_then(|id| snapshot.routes.iter().position(|r| &r.id == id));
     let route_name = route.map(|i| snapshot.routes[i].name.as_str());
     let (text, hotkey) = s::button(button);
+    // Idle and not able to start: "not ready", with what to do about it.
+    let not_ready = snapshot.phase == Phase::Idle && !snapshot.training && !blocker.is_empty();
+    let (fix_hint, fix, fix_page) = if not_ready { fix_for(snapshot) } else { ("", "", 0) };
 
     let (has_progress, progress) = match snapshot.phase {
         Phase::Flying { progress } => (true, progress),
@@ -104,9 +107,21 @@ pub fn view(snapshot: &Snapshot) -> View {
             Link::Connected => String::new(),
         }
         .into(),
-        state: s::phase(&snapshot.phase, snapshot.training).into(),
+        state: if not_ready {
+            s::NOT_READY
+        } else {
+            s::phase(&snapshot.phase, snapshot.training)
+        }
+        .into(),
         state_tone,
-        detail: s::detail(&snapshot.phase, snapshot.training, route_name, blocker.is_empty()).into(),
+        detail: if not_ready {
+            fix_hint.to_owned()
+        } else {
+            s::detail(&snapshot.phase, snapshot.training, route_name, blocker.is_empty())
+        }
+        .into(),
+        fix: fix.into(),
+        fix_page,
         running: !starting,
         has_progress,
         progress,
@@ -154,6 +169,17 @@ pub fn view(snapshot: &Snapshot) -> View {
         },
         button_enabled: blocker.is_empty(),
         reason: blocker.into(),
+    }
+}
+
+/// What to tell the user, and the button that leads to the fix (words and page), when Start is blocked.
+fn fix_for(snapshot: &Snapshot) -> (&'static str, &'static str, i32) {
+    match &snapshot.link {
+        Link::NotConnected(Reason::NoCharacterId) => (s::FIX_ID_HINT, s::FIX_ID, 4),
+        Link::NotConnected(Reason::GameNotFound) => (s::FIX_GAME_HINT, "", 0),
+        Link::NotConnected(Reason::Other(_)) => ("", "", 0),
+        Link::Connected if snapshot.routes.is_empty() => (s::FIX_NO_ROUTES_HINT, s::FIX_RECORD, 1),
+        Link::Connected => (s::FIX_ROUTE_HINT, "", 0),
     }
 }
 

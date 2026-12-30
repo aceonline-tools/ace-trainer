@@ -28,6 +28,40 @@ export struct Labels {
     missiles: string,
     no-missiles: string,
     progress: string,
+    // pages
+    record-route: string,
+    route-name: string,
+    route-list: string,
+    no-routes-help: string,
+    start-point: string,
+    end-point: string,
+    ship: string,
+    rename: string,
+    delete: string,
+    save-name: string,
+    cancel: string,
+    keep: string,
+    chosen: string,
+    trips-purpose: string,
+    forget-trip: string,
+    cam-normal: string,
+    setup-title: string,
+    setup-next: string,
+    general: string,
+    character-id: string,
+    character-id-hint: string,
+    return-limit: string,
+    return-limit-hint: string,
+    use-cards: string,
+    use-cards-hint: string,
+    overlay: string,
+    log-title: string,
+    log-hint: string,
+    log-empty: string,
+    copy-hint: string,
+    about: string,
+    about-line: string,
+    version: string,
 }
 
 /// Everything the train view and the mini mode show, ready as text. Rust builds it from a Snapshot and sets
@@ -67,6 +101,9 @@ export struct View {
     button-kind: ButtonKind,
     button-enabled: bool,
     reason: string,
+    /// A way to fix what blocks Start: the button's words (empty: none) and the page it opens.
+    fix: string,
+    fix-page: int,
 }
 
 /// What a window really shows, read back from its elements (the tour compares it with what it expects).
@@ -78,4 +115,65 @@ export struct Shown {
     returns: string,
     cards: string,
     nearest: string,
+}
+
+// ---- Pages ----
+
+export struct RouteRow { name: string, metres: string, chosen: bool }
+export struct TripRow { name: string, status: string, has: bool, ask: string }
+/// One camera value: its words, on/off, the slider position (0 to 1) and the number as text.
+export struct CamRow { name: string, unit: string, hint: string, on: bool, pos: float, text: string }
+export struct LogRow { time: string, text: string }
+/// A setup step. state: 0 done, 1 next, 2 later.
+export struct StepRow { title: string, status: string, go: string, state: int }
+
+export struct RoutesView {
+    /// Choose, rename and delete are refused now, and `why` says so.
+    locked: bool,
+    why: string,
+    recording: bool,
+    status: string,
+    record-text: string,
+    record-hotkey: string,
+    record-enabled: bool,
+    record-hint: string,
+    placeholder: string,
+    empty: bool,
+    has-chosen: bool,
+    chosen-name: string,
+    chosen-info: string,
+    /// "Delete «name»?"
+    ask: string,
+}
+
+/// The drawing of a route, in a box 1000 on its longer side. Only the shape: it is rebuilt when the route changes.
+export struct MapGeom { commands: string, aspect: float, sx: float, sy: float, ex: float, ey: float, has: bool }
+/// The ship on that drawing, as fractions of the box. It moves alone.
+export struct Ship2d { on: bool, x: float, y: float }
+
+export struct TripsView {
+    locked: bool,
+    why: string,
+    recording: bool,
+    record-text: string,
+    record-hotkey: string,
+    record-enabled: bool,
+    record-hint: string,
+}
+
+export struct CameraView { note: string, held: bool }
+
+export struct SettingsView {
+    locked: bool,
+    why: string,
+    id: string,
+    returns: string,
+    use-cards: bool,
+    cards-enabled: bool,
+    cards-why: string,
+    overlay: int,
+    setup: bool,
+    copy-text: string,
+    log-more: string,
+    log-count: int,
 }

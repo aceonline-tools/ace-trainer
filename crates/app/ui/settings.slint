@@ -1,0 +1,332 @@
+// The settings page: first-time setup steps, the settings, the activity log with its copy button, and About.
+import { AboutSlint } from "std-widgets.slint";
+import { Theme } from "theme.slint";
+import { Tone, ButtonKind, Pt, Labels, SettingsView, StepRow, LogRow } from "types.slint";
+import { Button, Card, Icon, PageShell, Select, TextField, Toggle } from "components.slint";
+
+component StepMarker inherits Rectangle {
+    in property <int> state;
+    in property <int> n;
+    width: 24px;
+    height: 24px;
+    border-radius: 12px;
+    background: root.state == 0 ? Theme.good.with-alpha(0.2) : root.state == 1 ? Theme.accent : transparent;
+    border-width: root.state == 2 ? 1.5px : 0px;
+    border-color: Theme.border;
+    if root.state == 0: Path {
+        x: 6px;
+        y: 7px;
+        width: 12px;
+        height: 10px;
+        viewbox-width: 12;
+        viewbox-height: 10;
+        stroke: Theme.good;
+        stroke-width: 2px;
+        stroke-line-join: round;
+        stroke-line-cap: round;
+        MoveTo { x: 1; y: 5; } LineTo { x: 4.5; y: 8.5; } LineTo { x: 11; y: 1.5; }
+    }
+    if root.state != 0: Text {
+        text: root.n;
+        color: root.state == 1 ? Theme.on-accent : Theme.text-dim;
+        font-size: Theme.fs-caption;
+        font-weight: 700;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+    }
+}
+
+export component SettingsPage inherits Rectangle {
+    in property <bool> active;
+    in property <Labels> t;
+    in property <SettingsView> v;
+    in property <[StepRow]> steps;
+    in property <[LogRow]> log;
+    in property <[string]> overlay-names;
+    callback go(int);
+    callback set-id(string);
+    callback set-limit(string);
+    callback set-cards(bool);
+    callback set-overlay(int);
+    callback copy-report();
+    pure callback check-id(string) -> string;
+    pure callback check-limit(string) -> string;
+    out property <bool> scrolls: shell.scrolls;
+    out property <bool> typing: typing-now;
+    property <bool> typing-now;
+    // Places and words, for the tour.
+    property <Pt> p-id;
+    property <Pt> p-limit;
+    property <string> r-id-error;
+    property <string> r-limit-error;
+    property <string> r-banner;
+    property <[Pt]> p-go: [{ x: -1px, y: -1px }, { x: -1px, y: -1px }, { x: -1px, y: -1px }];
+
+    /// Copy `text` to the clipboard, with a text field that is never shown (a Slint text field can copy and paste
+    /// without any other library).
+    public function copy-text(text: string) {
+        clip.text = text;
+        clip.select-all();
+        clip.copy();
+    }
+    /// What the clipboard holds now (the tour uses it).
+    public function paste-text() -> string {
+        clip.text = "";
+        clip.paste();
+        return clip.text;
+    }
+    public function focus-id() {
+        shell.scroll-to(id-field.absolute-position.y - shell.absolute-position.y + shell.scroll-y - Theme.s5 * 3);
+        id-field.focus-field();
+    }
+    public pure function where(id: string, i: int) -> Pt {
+        id == "id" ? p-id :
+        id == "limit" ? p-limit :
+        id == "cards" ? cards.mid :
+        id == "overlay" ? overlay.mid :
+        id == "overlay-item" ? overlay.item-center(i) :
+        id == "copy" ? copy-btn.mid :
+        id == "go" ? p-go[i] :
+        { x: -1px, y: -1px }
+    }
+    public pure function read(id: string) -> string {
+        id == "id-error" ? r-id-error :
+        id == "limit-error" ? r-limit-error :
+        id == "banner" ? r-banner :
+        id == "copy-button" ? copy-btn.text :
+        id == "cards-on" ? (cards.checked ? "1" : "0") :
+        id == "cards-enabled" ? (cards.enabled ? "1" : "0") :
+        id == "cards-why" ? cards-why.text :
+        id == "id-enabled" ? (id-field.enabled ? "1" : "0") :
+        id == "limit-enabled" ? (limit-field.enabled ? "1" : "0") :
+        id == "id-text" ? id-field.text :
+        id == "limit-text" ? limit-field.text :
+        id == "overlay-text" ? overlay-names[overlay.index] :
+        ""
+    }
+
+    clip := TextInput {
+        visible: false;
+        width: 0px;
+        height: 0px;
+        enabled: false;
+    }
+
+    shell := PageShell {
+        title: root.t.nav-settings;
+        note: root.v.locked ? root.t.locked : "";
+
+        if root.v.locked: Rectangle {
+            background: Theme.tone-soft(Tone.warn);
+            border-radius: Theme.radius;
+            min-height: banner-text.preferred-height + 2 * Theme.s2;
+            banner-text := Text {
+                x: Theme.s3;
+                width: parent.width - 2 * Theme.s3;
+                text: root.v.why;
+                color: Theme.warn;
+                font-size: Theme.fs-body;
+                vertical-alignment: center;
+                wrap: word-wrap;
+                init => { root.r-banner = self.text; }
+                changed text => { root.r-banner = self.text; }
+            }
+        }
+
+        // First-time setup
+        if root.v.setup: Card {
+            min-height: setup-col.min-height;
+            setup-col := VerticalLayout {
+                padding: Theme.s4;
+                spacing: Theme.s3;
+                Text {
+                    text: root.t.setup-title;
+                    color: Theme.text;
+                    font-size: Theme.fs-body;
+                    font-weight: 700;
+                }
+                for s[i] in root.steps: HorizontalLayout {
+                    spacing: Theme.s3;
+                    StepMarker {
+                        y: (parent.height - self.height) / 2;
+                        state: s.state;
+                        n: i + 1;
+                    }
+                    VerticalLayout {
+                        alignment: center;
+                        spacing: 1px;
+                        Text {
+                            text: s.title;
+                            color: s.state == 2 ? Theme.text-dim : Theme.text;
+                            font-size: Theme.fs-body;
+                            font-weight: s.state == 1 ? 700 : 400;
+                            overflow: elide;
+                        }
+                        Text {
+                            text: s.state == 1 ? root.t.setup-next + " · " + s.status : s.status;
+                            color: s.state == 0 ? Theme.good : s.state == 1 ? Theme.accent : Theme.text-dim;
+                            font-size: Theme.fs-caption;
+                            overflow: elide;
+                        }
+                    }
+                    if s.go != "": VerticalLayout {
+                        alignment: center;
+                        horizontal-stretch: 0;
+                        Button {
+                            text: s.go;
+                            kind: s.state == 1 ? ButtonKind.primary : ButtonKind.secondary;
+                            enabled: root.active;
+                            clicked => { root.go(i); }
+                            init => { root.p-go[i] = self.mid; }
+                            changed mid => { root.p-go[i] = self.mid; }
+                        }
+                    }
+                }
+            }
+        }
+
+        // Settings
+        Card {
+            min-height: gen-col.min-height;
+            gen-col := VerticalLayout {
+                padding: Theme.s4;
+                spacing: Theme.s4;
+                VerticalLayout {
+                    spacing: Theme.s1;
+                    Text { text: root.t.character-id; color: Theme.text; font-size: Theme.fs-body; font-weight: 600; }
+                    Text { text: root.t.character-id-hint; color: Theme.text-dim; font-size: Theme.fs-caption; wrap: word-wrap; }
+                    id-field := TextField {
+                        value: root.v.id;
+                        enabled: root.active && !root.v.locked;
+                        check(s) => { root.check-id(s) }
+                        commit(s) => { root.set-id(s); }
+                        init => { root.p-id = self.mid; }
+                        changed mid => { root.p-id = self.mid; }
+                        changed error => { root.r-id-error = self.error; }
+                        changed has-focus => { root.typing-now = self.has-focus || limit-field.has-focus; }
+                    }
+                }
+                VerticalLayout {
+                    spacing: Theme.s1;
+                    Text { text: root.t.return-limit; color: Theme.text; font-size: Theme.fs-body; font-weight: 600; }
+                    Text { text: root.t.return-limit-hint; color: Theme.text-dim; font-size: Theme.fs-caption; wrap: word-wrap; }
+                    limit-field := TextField {
+                        value: root.v.returns;
+                        enabled: root.active && !root.v.locked;
+                        check(s) => { root.check-limit(s) }
+                        commit(s) => { root.set-limit(s); }
+                        init => { root.p-limit = self.mid; }
+                        changed mid => { root.p-limit = self.mid; }
+                        changed error => { root.r-limit-error = self.error; }
+                        changed has-focus => { root.typing-now = self.has-focus || id-field.has-focus; }
+                    }
+                }
+                VerticalLayout {
+                    spacing: Theme.s1;
+                    cards := Toggle {
+                        text: root.t.use-cards;
+                        checked: root.v.use-cards;
+                        controlled: true;
+                        enabled: root.active && root.v.cards-enabled;
+                        toggled(on) => { root.set-cards(on); }
+                    }
+                    cards-why := Text {
+                        text: root.v.cards-why != "" ? root.v.cards-why : root.t.use-cards-hint;
+                        color: root.v.cards-why != "" ? Theme.warn : Theme.text-dim;
+                        font-size: Theme.fs-caption;
+                        wrap: word-wrap;
+                    }
+                }
+                VerticalLayout {
+                    spacing: Theme.s1;
+                    Text { text: root.t.overlay; color: Theme.text; font-size: Theme.fs-body; font-weight: 600; }
+                    overlay := Select {
+                        items: root.overlay-names;
+                        index: root.v.overlay;
+                        enabled: root.active;
+                        chose(i) => { root.set-overlay(i); }
+                    }
+                }
+            }
+        }
+
+        // The log and the report
+        Card {
+            min-height: log-col.min-height;
+            log-col := VerticalLayout {
+                padding: Theme.s4;
+                spacing: Theme.s3;
+                HorizontalLayout {
+                    spacing: Theme.s3;
+                    VerticalLayout {
+                        alignment: center;
+                        Text { text: root.t.log-title; color: Theme.text; font-size: Theme.fs-body; font-weight: 700; }
+                        Text { text: root.t.log-hint; color: Theme.text-dim; font-size: Theme.fs-caption; }
+                    }
+                    VerticalLayout {
+                        alignment: center;
+                        horizontal-stretch: 0;
+                        preferred-width: copy-btn.min-width;
+                        min-width: copy-btn.min-width;
+                        copy-btn := Button {
+                            text: root.v.copy-text;
+                            enabled: root.active;
+                            clicked => { root.copy-report(); }
+                        }
+                    }
+                }
+                Text {
+                    text: root.t.copy-hint;
+                    color: Theme.text-dim;
+                    font-size: Theme.fs-caption;
+                    wrap: word-wrap;
+                }
+                if root.v.log-count == 0: Text {
+                    text: root.t.log-empty;
+                    color: Theme.text-dim;
+                    font-size: Theme.fs-body;
+                }
+                VerticalLayout {
+                    spacing: Theme.s1;
+                    for l in root.log: HorizontalLayout {
+                        spacing: Theme.s3;
+                        Text {
+                            text: l.time;
+                            width: 48px;
+                            color: Theme.text-dim;
+                            font-size: Theme.fs-caption;
+                            horizontal-alignment: right;
+                            vertical-alignment: top;
+                        }
+                        Text {
+                            text: l.text;
+                            color: Theme.text;
+                            font-size: Theme.fs-caption;
+                            wrap: word-wrap;
+                            min-width: 0px;
+                        }
+                    }
+                }
+                if root.v.log-more != "": Text {
+                    text: root.v.log-more;
+                    color: Theme.text-dim;
+                    font-size: Theme.fs-caption;
+                    wrap: word-wrap;
+                }
+            }
+        }
+
+        // About, with the attribution that the Slint licence asks for (docs/rust/slint-licence.md)
+        Card {
+            min-height: about-col.min-height;
+            about-col := VerticalLayout {
+                padding: Theme.s4;
+                spacing: Theme.s3;
+                Text { text: root.t.about; color: Theme.text; font-size: Theme.fs-body; font-weight: 700; }
+                Text { text: root.t.version; color: Theme.text; font-size: Theme.fs-body; }
+                Text { text: root.t.about-line; color: Theme.text-dim; font-size: Theme.fs-caption; wrap: word-wrap; }
+                AboutSlint { }
+            }
+        }
+    }
+}
