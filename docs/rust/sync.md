@@ -64,7 +64,7 @@ All commands run in this worktree, with a clean `git status` (commit or set asid
        git commit -m "Python files equal main's again"
 
    If main no longer has a whole folder, leave it out of the `checkout` line. For docs use the same two commands
-   with the paths from the second diff. Run the two diffs again: they must print nothing.
+   with the file paths the second diff lists, never the whole `docs` folder (`docs/rust` is ours). Run the two diffs again: they must print nothing.
    (`README.md` may differ in a way that is main's own, take it as main has it.)
 
 6. **Check the Rust side still builds**: `scripts/check.sh` and `scripts/windows.sh`. A merge does not touch
