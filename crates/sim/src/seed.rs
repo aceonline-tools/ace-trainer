@@ -9,11 +9,14 @@ use std::path::Path;
 
 const MARKER: &str = "sim-seeded";
 
-/// Seeds once per folder, and only if the folder has no routes or trips of its own.
-pub fn seed_once(folder: &Path, has_files: bool) -> io::Result<()> {
+/// A believable character ID, so a first run is connected and Start works at once.
+pub const CHARACTER_ID: u64 = 48_210_377;
+
+/// Seeds once per folder, and only if the folder has no routes or trips of its own. True if it seeded.
+pub fn seed_once(folder: &Path, has_files: bool) -> io::Result<bool> {
     let marker = folder.join(MARKER);
     if marker.exists() {
-        return Ok(());
+        return Ok(false);
     }
     if !has_files {
         let routes = RouteStore(folder.to_path_buf());
@@ -23,7 +26,8 @@ pub fn seed_once(folder: &Path, has_files: bool) -> io::Result<()> {
         TripStore(folder.to_path_buf()).save(&mut trip_to_seed())?;
     }
     fs::create_dir_all(folder)?;
-    fs::write(marker, "")
+    fs::write(marker, "")?;
+    Ok(!has_files)
 }
 
 fn routes_to_seed() -> Vec<Route> {

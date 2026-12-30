@@ -149,8 +149,10 @@ impl Sim {
         let (routes, bad_routes) = RouteStore(sim.folder.clone()).load();
         let (trips, bad_trips) = TripStore(sim.folder.clone()).load();
         let has_files = !(routes.is_empty() && trips.is_empty() && bad_routes.is_empty() && bad_trips.is_empty());
+        let mut seeded = false;
         match seed::seed_once(&sim.folder, has_files) {
-            Ok(()) => {
+            Ok(did) => {
+                seeded = did;
                 sim.routes = RouteStore(sim.folder.clone()).load().0;
                 sim.trips = TripStore(sim.folder.clone()).load().0;
             }
@@ -167,6 +169,10 @@ impl Sim {
             sim.log(text::bad_files("chuyến vào thành", &bad_trips));
         }
         sim.sync_lists();
+        if seeded && sim.s.settings.id == 0 {
+            sim.s.settings.id = seed::CHARACTER_ID;
+            sim.save_settings();
+        }
         if let Some(route) = sim.chosen() {
             sim.ship.map = route.map;
         }
@@ -708,13 +714,13 @@ impl Sim {
                 self.log(text::CAMERA_NORMAL);
             }
             Command::SetCharacterId(id) => {
-                self.forced = None;
                 if locked(self) {
                     return;
                 }
                 if id == 0 || id > i32::MAX as u64 {
                     return self.log(text::BAD_ID);
                 }
+                self.forced = None;
                 self.s.settings.id = id;
                 self.save_settings();
             }
@@ -757,12 +763,11 @@ impl Sim {
     /// Recording a route or a trip needs the game, as flying does.
     fn can_record(&mut self) -> bool {
         if !self.connected() {
-            let no_game = matches!(self.forced, Some(Link::NotConnected(Reason::GameNotFound)));
-            self.log(if self.s.settings.id == 0 && !no_game {
-                text::NEED_ID
-            } else {
-                text::NEED_GAME
-            });
+            let no_id = match &self.forced {
+                Some(link) => *link == Link::NotConnected(Reason::NoCharacterId),
+                None => self.s.settings.id == 0,
+            };
+            self.log(if no_id { text::NEED_ID } else { text::NEED_GAME });
         }
         self.connected()
     }

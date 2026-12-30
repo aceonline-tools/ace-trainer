@@ -266,6 +266,7 @@ fn the_story_stops_at_the_return_limit_and_with_no_cards() {
 fn start_needs_an_id_and_a_route() {
     let t = Temp::new("start-needs");
     let mut s = sim(&t.0);
+    s.scene(Scene::NoId, true); // the first-time state
     s.command(Command::Start);
     assert_eq!(s.snapshot().phase, Phase::Idle);
     assert_eq!(last_log(&mut s), text::NEED_ID);
@@ -676,4 +677,95 @@ fn changes_survive_dropping_the_engine() {
     let (_engine, rx) = self::engine(&t.0, 1.0);
     let snap = rx.recv().unwrap();
     assert_eq!((snap.settings.id, snap.settings.returns), (9, 4));
+}
+
+#[test]
+fn a_fresh_folder_is_connected_and_keeps_an_id_that_is_there() {
+    let t = Temp::new("fresh-id");
+    let mut s = sim(&t.0);
+    let snap = s.snapshot();
+    assert_eq!((snap.link, snap.settings.id), (Link::Connected, seed::CHARACTER_ID));
+    s.command(Command::Start);
+    assert!(s.moving());
+    drop(s);
+    assert_eq!(Settings::load(&t.0).id, seed::CHARACTER_ID, "saved");
+    let u = Temp::new("own-id");
+    std::fs::create_dir_all(&u.0).unwrap();
+    std::fs::write(u.0.join("settings.json"), r#"{"id": 777}"#).unwrap();
+    assert_eq!(sim(&u.0).snapshot().settings.id, 777);
+}
+
+#[test]
+fn a_refused_command_changes_nothing_but_the_log() {
+    let t = Temp::new("refused");
+    let mut s = sim(&t.0);
+    let id = s.snapshot().routes[0].id.clone();
+    let bad = |c: Command| c;
+    let always = [
+        Command::SetCharacterId(0),
+        Command::SetCharacterId(1 << 40),
+        Command::SetReturnLimit(0),
+        Command::SetReturnLimit(100),
+        Command::SetCamera {
+            value: CameraValue::Fov,
+            number: f64::NAN,
+        },
+        Command::SetCamera {
+            value: CameraValue::Angle,
+            number: 90.0,
+        },
+        Command::ChooseRoute(Some("nope".into())),
+        Command::RenameRoute {
+            id: "nope".into(),
+            name: "x".into(),
+        },
+        Command::RenameRoute {
+            id: id.clone(),
+            name: " ".into(),
+        },
+        Command::DeleteRoute {
+            id: "../settings.json".into(),
+        },
+        Command::FinishRecordingRoute { name: "x".into() },
+        Command::CancelRecordingTrip,
+        Command::ForgetTrip { city: 1052 },
+    ];
+    // while something runs, the locked ones are refused too
+    let locked = [
+        Command::ChooseRoute(Some(id.clone())),
+        Command::RenameRoute {
+            id: id.clone(),
+            name: "x".into(),
+        },
+        Command::DeleteRoute { id: id.clone() },
+        Command::ForgetTrip { city: 1051 },
+        Command::SetCharacterId(99),
+        Command::SetReturnLimit(9),
+        Command::SetUseCards(false),
+        Command::StartRecordingRoute,
+        Command::StartRecordingTrip,
+        Command::Start,
+    ];
+    for scene in Scene::ALL {
+        for (n, command) in always.iter().chain(&locked).enumerate() {
+            s.scene(scene, true);
+            let running = s.snapshot().main_button() != MainButton::Start;
+            if n >= always.len() && !running {
+                continue; // allowed here, so not a refusal
+            }
+            let saves = scene == Scene::RecordingRoute && matches!(command, Command::FinishRecordingRoute { .. });
+            let gives_up = scene == Scene::RecordingTrip && matches!(command, Command::CancelRecordingTrip);
+            if saves || gives_up {
+                continue; // these are not refusals there
+            }
+            if matches!(command, Command::Start) && running {
+                continue; // a Start while running is ignored without a line
+            }
+            let before = s.snapshot();
+            s.command(bad(command.clone()));
+            let mut after = s.snapshot();
+            after.log = before.log.clone();
+            assert_eq!(after, before, "{} / {command:?}", scene.name());
+        }
+    }
 }
