@@ -1,0 +1,38 @@
+// The demo window. Every string comes in from Rust (src/strings.rs), none is written here.
+import { Button } from "std-widgets.slint";
+
+export component Demo inherits Window {
+    title: "AceTrainer";
+    width: 360px;
+    height: 220px;
+    // Where the probe clicks.
+    out property <length> button-x: action.absolute-position.x + action.width / 2;
+    out property <length> button-y: action.absolute-position.y + action.height / 2;
+    in property <string> heading;
+    in property <string> state;
+    in property <string> returns;
+    in property <string> action-text;
+    callback action();
+    callback stop();
+
+    keys := FocusScope {
+        key-pressed(event) => {
+            if (event.text == "x") {
+                root.stop();
+                return accept;
+            }
+            return reject;
+        }
+        VerticalLayout {
+            padding: 20px;
+            spacing: 12px;
+            Text { text: root.heading; font-size: 16px; wrap: word-wrap; }
+            Text { text: root.state; font-size: 22px; font-weight: 700; }
+            Text { text: root.returns; }
+            action := Button { text: root.action-text; clicked => {
+                root.action();
+                keys.focus();
+            } }
+        }
+    }
+}

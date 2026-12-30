@@ -1,0 +1,26 @@
+[workspace]
+resolver = "3"
+members = ["crates/core", "crates/sim", "crates/app"]
+
+[workspace.package]
+edition = "2024"
+version = "0.1.0"
+publish = false
+
+[workspace.dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+
+# Small size first: the app should sit in memory and in the CPU as lightly as it can.
+[profile.release]
+opt-level = "z"
+lto = true
+codegen-units = 1
+strip = true
+
+# Panic policy: this stays "unwind" on purpose. Held keys must be released and the game's camera
+# must be put back when something fails. That cleanup lives in the Drop of the guard that owns
+# the keys or the camera, and unwinding is what runs it. It does NOT cover a killed process or an
+# abort (for example a panic while another panic unwinds); a leftover changed camera is repaired
+# by "camera back to normal", as in the Python app.
+panic = "unwind"

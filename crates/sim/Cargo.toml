@@ -1,0 +1,9 @@
+[package]
+name = "acetrainer-sim"
+edition.workspace = true
+version.workspace = true
+publish.workspace = true
+
+[dependencies]
+acetrainer-core = { path = "../core" }
+
