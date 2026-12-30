@@ -184,6 +184,39 @@ class WindowTest(unittest.TestCase):
         w.refresh()
         self.assertEqual(w.steps[2].about.text(), "Optional")
 
+    def test_buying_cards_is_off_until_ticked(self):
+        from tests.test_city import ROUTE, CityRig
+        rig = CityRig(cards=0)
+        w = Window(rig.worker, self.folder)
+        w.timer.stop()
+        self.addCleanup(w.close)
+        w.store.save(Route("training", ROUTE.map, ROUTE.points))
+        w._show_routes()
+        self.enter_id(rig, w)
+        self.assertEqual((w.buy.isChecked(), w.buy.isEnabled()), (False, False))        # no city trip yet
+        rig.game.with_points(5)
+        rig.game.fill([121])
+        rig.worker.toured.put(rig.hand_trip())
+        rig.game.with_points(5)
+        self.after(rig, w, 3)
+        self.assertTrue(w.buy.isEnabled())
+        self.assertNotIn("SP Points", w.use_note.text())
+        w.buy.click()
+        self.after(rig, w)
+        self.assertEqual(rig.worker._plan, (3, True, True))
+        self.assertIn("5 SP Points, enough to buy 2 more.", w.use_note.text())
+        rig.game.with_points(1)
+        self.after(rig, w, 3)
+        self.assertIn("1 SP Points, enough to buy none.", w.use_note.text())
+        w.use.click()                                   # without going back in there is nothing to buy for
+        self.after(rig, w)
+        self.assertEqual((w.buy.isEnabled(), w.buy.isChecked()), (False, True))
+        self.assertNotIn("SP Points", w.use_note.text())
+        again = Window(rig.worker, self.folder)
+        again.timer.stop()
+        self.addCleanup(again.close)
+        self.assertTrue(again.buy.isChecked())          # remembered
+
     def assertReadable(self, widget):
         """No label is lower than its text needs."""
         for _ in range(3):
@@ -209,7 +242,7 @@ class WindowTest(unittest.TestCase):
         tall = w.height()
         w.tabs.setCurrentIndex(0)
         self.assertReadable(w)
-        self.assertLess(w.height(), tall - 80)          # no empty room left over
+        self.assertLess(w.height(), tall - 50)          # no empty room left over
         for n in range(2):                              # Windows refuses to make a window lower than this
             w.tabs.setCurrentIndex(n)
             self.app.processEvents()

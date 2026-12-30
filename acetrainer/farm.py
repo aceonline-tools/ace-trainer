@@ -62,6 +62,7 @@ COOL, HOT = 0.95, 0.3                   # a share that counts as cold; seconds o
 STEADY = 0.3                            # seconds without getting colder after which a weapon is cold, at the start
 DEAF = 0.7                              # seconds the button is down without the weapon getting warmer: press it again.
 #                                         The game takes a press as choosing the target of a skill that waits for one
+LET_GO = 0.3                            # seconds after which a weapon that was let go has to be silent
 UNHURT, KNOWN = 2.0, 0.4                # Shift, once the target was fired at for this many seconds without losing anything: it is
 #                                         too far away, or behind a hill. The game keeps a target until it is dead; Shift lets
 #                                         go of it, and the game then takes another, not always the nearest. Second: if that
@@ -104,6 +105,7 @@ class Gear(NamedTuple):
     on_ground: bool = False
     target: Optional[Target] = None     # the mob the game has locked on; None: none, or not known
     pet: Optional[frozenset] = None     # numbers of the pet's sockets that are on; None: not known
+    kills: int = 0                      # mobs that died while they were locked on, since this was read first
 
     def key(self, number):
         """What is written on the key for it, "" if it is on no quick slot. The page shown now comes first."""
@@ -120,6 +122,7 @@ class GearReader:
     def __init__(self, mem, ship):
         self.mem, self.ship = mem, ship
         self._base, self._size = mem.module()
+        self._prey, self._kills = None, 0       # the mob that was locked on and alive
         self.read()
 
     def _at(self, address, name):
@@ -165,13 +168,30 @@ class GearReader:
         numbers = {struct.unpack("<I", self.mem.read(i + ICON_NUM, 4))[0] for i in icons if _is_address(i)}
         return frozenset(numbers & PET.keys())
 
+    def _hp(self, mob):
+        """What a mob has left, or None if there is no mob at this place."""
+        if not is_a(self.mem, self._base, self._size, mob, MOB):
+            return None
+        return struct.unpack("<i", self.mem.read(mob + MOB_HP, 4))[0]
+
     def _target(self):
         """The mob that is locked on, or None."""
+        # The game goes to the next one at once, but a dead one stays in memory for a second, with nothing left.
+        if self._prey:
+            try:
+                left = self._hp(self._prey)
+            except GameError:
+                left = None
+            if left is not None and left <= 0:
+                self._prey, self._kills = None, self._kills + 1
         mob = _pointer(self.mem, self.ship + SHIP_TARGET)
-        if not is_a(self.mem, self._base, self._size, mob, MOB):
+        hp = self._hp(mob)
+        if hp is None:
             return None                         # none, or another player
+        if hp > 0:
+            self._prey = mob
         far = math.dist(*(struct.unpack("<3f", self.mem.read(one + POS, 12)) for one in (self.ship, mob)))
-        return Target(mob, struct.unpack("<i", self.mem.read(mob + MOB_HP, 4))[0], far)
+        return Target(mob, hp, far)
 
     def read(self):
         main = self._at(self._base + MAIN_SLOT, MAIN)
@@ -182,7 +202,7 @@ class GearReader:
         slots = tuple(struct.unpack_from("<I", blob, FIRST_SLOT + SLOT_SIZE * i)[0] for i in range(PAGES * ON_PAGE))
         using, cooling = self._skills()
         return Gear(tuple(map(self._weapon, SHIP_WEAPONS)), using, slots, page, cooling,
-                    self.mem.read(self.ship + IN_AIR, 1) == b"\0", self._target(), self._pet(main))
+                    self.mem.read(self.ship + IN_AIR, 1) == b"\0", self._target(), self._pet(main), self._kills)
 
 
 def problem(plan, gear, weapons):
@@ -202,7 +222,8 @@ class Heat:
     def __init__(self):
         self.before, self.fell_at = 0.0, None
         self.full = self.last = 0.0
-        self.rose_at, self.enough = None, float("inf")      # enough: fire left at which it fires again
+        self.changed_at, self.enough = None, float("inf")      # enough: fire left at which it fires again
+        self.held, self.up_at, self.shots = False, None, None   # up_at: when its button was let go; shots: a bit later
         self.resting = self.new = True      # new: how much a cold one has is not known yet, so it has to cool down first
         self.overheated = 0
 
@@ -210,8 +231,8 @@ class Heat:
         self.full = max(self.full, weapon.heat)
         if not self.full:
             return True                         # it has no heat
-        if weapon.heat > self.last or not self.resting or self.rose_at is None:
-            self.rose_at = now
+        if weapon.heat != self.last or not self.resting or self.changed_at is None:
+            self.changed_at = now
         if weapon.heat <= HOT < self.last:
             self.overheated += 1
         self.last = weapon.heat
@@ -219,7 +240,7 @@ class Heat:
             if weapon.heat <= HOT:
                 self.enough = COOL * self.full
             # as cold as it gets, although it had more before: a skill changed how long it can fire
-            stuck = now - self.rose_at > (STEADY if self.new else 1.0)
+            stuck = now - self.changed_at > (STEADY if self.new else 1.0)
             if stuck:
                 self.full, self.new = weapon.heat, False
             self.resting = not stuck and weapon.heat < self.enough
@@ -238,6 +259,20 @@ class Heat:
             return False
         self.fell_at = now
         return True
+
+
+    def clings(self, weapon, held, now):
+        """True if the button was let go, but the game goes on firing: a panel got to know of it instead of the ship."""
+        if held:
+            self.held, self.up_at, self.shots = True, None, None
+        elif self.up_at is None:
+            self.up_at = now if self.held else None     # if it was never held, the player may be the one who fires
+        elif now - self.up_at > LET_GO:
+            if self.shots is not None and weapon.shots < self.shots:
+                self.up_at, self.shots = now, None      # look again after the next try
+                return True
+            self.shots = weapon.shots
+        return False
 
 
 class SiegeOff:
@@ -279,6 +314,7 @@ class Farm:
         self.quiet = now                    # no key before this
         self.target, self.tried, self.looked_at = None, 0.0, now    # tried: seconds it was fired at without being hurt
         self.skipped, self.unlock_at, self.unlocks = {}, now, 0     # skipped: mob -> when
+        self.kills, self.killed = None, 0   # what the Gear said last; mobs killed since the start
         self.missed = 0.0                   # seconds since any was hurt
         self.farthest, self.too_far = 0.0, math.inf     # metres to the farthest that was hurt; to the nearest that is too far
         self.sockets = dict.fromkeys(PET, 0)    # presses since it was last seen on
@@ -349,6 +385,9 @@ class Farm:
             if weapon and heat.deaf(weapon, fire, now):
                 fire = False                    # pressed again in the next step
             pad.button(name, fire)
+            if weapon and heat.clings(weapon, fire, now):
+                self._call(f"{name} clings", f"the game went on firing the {name} weapon, so the cursor left the window")
+                pad.leave(name)
         self._watch(gear, pad.buttons, now)
         if now >= self.quiet and not self._unlock(pad, now):
             self._one_key(gear, boxes, pad, now)
@@ -438,20 +477,28 @@ class Farm:
         old, new, seconds, self.looked_at = self.target, gear.target, min(now - self.looked_at, 0.3), now
         main = next((name for name, on, w in zip(BUTTONS, self.plan.fire, gear.weapons) if on is not NOTHING and w and w.shots), None)
         self.target = new
+        more, self.kills = gear.kills - (gear.kills if self.kills is None else self.kills), gear.kills
+        if more > 0:
+            self.killed, self.tried, self.missed = self.killed + more, 0.0, 0.0
+            if old:
+                self._reached(old)
         if new is None:
             return
         if old is None or new.mob != old.mob:
             self.tried = 0.0
         elif new.hp < old.hp:
             self.tried = self.missed = 0.0
-            self.skipped.pop(new.mob, None)
-            self.farthest = max(self.farthest, new.far)
-            if new.far >= self.too_far:
-                self.too_far = math.inf         # it is not
+            self._reached(new)
         else:
             firing = main in buttons            # the weapon that fires most of the time: a rest does not count
             self.missed += seconds * firing
             self.tried += seconds * (firing or self._in_vain(now))
+
+    def _reached(self, target):
+        self.skipped.pop(target.mob, None)
+        self.farthest = max(self.farthest, target.far)
+        if target.far >= self.too_far:
+            self.too_far = math.inf             # it is not
 
     def _in_vain(self, now):
         """True if it is known already that the shots will not hurt the target."""
@@ -524,6 +571,8 @@ class Farm:
         if self.missed > NO_HITS:
             text += " No mob is hurt here: the spot may be too far away from them, or behind a hill."
             self._call("hits", f"no mob was hurt in {NO_HITS:.0f} s of firing")
+        if self.killed:
+            text += f" {self.killed:,} mob{'s' * (self.killed > 1)} killed."
         text += f" Ammo {' / '.join(f'{n:,}' for n in shots)}." if shots else ""
         if BOX in self.plan.use and self._low(gear):
             if boxes == 0:

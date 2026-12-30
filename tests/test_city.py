@@ -6,10 +6,12 @@ from unittest import mock
 
 from acetrainer.game import GameError
 from acetrainer import lookout
+from acetrainer.pad import on_popup
 from acetrainer.route import Route, distance_to_segment
+from acetrainer.shop import ACCESS, POINTS
 from acetrainer.streets import Streets, Trip, flat
 from acetrainer.trip import CODES, TripRecorder, without_card
-from tests.fake_city import (CITY, END, ENTRY, FLOORS, HIGH, LOW, NPC, SLOT, TICK, TRAINING, WINDOW, FakeCity, floor)
+from tests.fake_city import (CITY, END, ENTRY, FLOORS, GOODS, HIGH, LOW, NPC, SLOT, TICK, TRAINING, WINDOW, FakeCity, floor)
 from tests.test_worker import Rig
 
 WAY = [(909, 5236), (921, 5290), (928, 5350), (935, 5420), (975, 5520), (1075, 5530), (1175, 5545), (1212, 5575),
@@ -72,7 +74,9 @@ class CityRig(Rig):
 
     def hand_click(self, x, y, wait=0.6):
         self.found.append((self.game.t, "left", x, y))
+        self.game.by_hand = True
         self.game.click(x, y)
+        self.game.by_hand = False
         self.run(wait)
 
     def hand_key(self, name, wait=0.6):
@@ -146,6 +150,15 @@ def recorded(**city):
     rig = CityRig(**city)
     rig.worker.know([_recorded["trip"]])
     return rig
+
+
+class PopupTest(unittest.TestCase):
+    def test_where_the_message_is(self):
+        for size in ((1008, 729), (1366, 768), (1600, 900), (1920, 1080), (2560, 1440)):
+            for x, y in ((size[0] - 250, 281), (size[0] - 31, 252), (size[0] - 355, 235)):     # its button, its x, its corner
+                self.assertTrue(on_popup((x / size[0], y / size[1]), size), (size, x, y))
+            self.assertFalse(on_popup((0.5, 0.35), size))
+            self.assertFalse(on_popup((0.8, 0.65), size))
 
 
 class CityTest(unittest.TestCase):
@@ -792,8 +805,8 @@ class WarpShopTest(unittest.TestCase):
         rig = self.rig()
         real, done = rig.game.click, []
 
-        def click(x, y):
-            real(x, y)
+        def click(x, y, *more):
+            real(x, y, *more)
             if rig.game.window == "npc" and rig.game.chosen == 1 and not done:
                 done.append(rig.game.maps_there.insert(0, (5, "New", 1)))
         rig.game.click = click
@@ -830,6 +843,162 @@ class WarpShopTest(unittest.TestCase):
                 rig.run(60, until=lambda s: s.text.startswith(text))
                 rig.game.shops_work = False
                 self.assertEqual(len([t for t in self.goes(rig, 200) if "recorded clicks" in t]), 1)
+
+
+class BuyTest(unittest.TestCase):
+    """No access card in the bag, but SP Points."""
+
+    def rig(self, points=5, cards=0, arrivals=((851, 5249, -173),), buy=True):
+        rig = recorded(cards=cards, arrivals=arrivals)
+        rig.game.with_points(points)
+        rig.worker.plan(3, True, buy)
+        self.assertEqual(rig.press("start").mode, "flying", rig.worker.status)
+        rig.run(3)
+        rig.game.push_to_city()
+        return rig
+
+    def notes(self, rig):
+        return [what for _, what in rig.worker.log]
+
+    def back(self, rig, seconds=300):
+        s = rig.run(seconds, until=lambda s: rig.game.map == TRAINING)
+        self.assertEqual(rig.game.map, TRAINING, (s.text, self.notes(rig)[-8:], rig.game.pos))
+        self.assertEqual(rig.run(2).mode, "flying")
+        return s
+
+    def stops(self, rig, text, seconds=300):
+        s = rig.run(seconds, until=lambda s: s.mode == "idle" and not s.watching)
+        self.assertIn(text, s.text, self.notes(rig)[-8:])
+        self.assertEqual((s.mode, rig.game.map), ("idle", CITY))
+        self.assertGreater(rig.game.beeps, 0)
+        return s
+
+    def test_buys_one_and_goes_back(self):
+        rig = self.rig()
+        self.back(rig)
+        g = rig.game
+        self.assertEqual((g.sent, g.points, g.cards, g.other_used, g.menus), (1, 3, 0, 0, 0))
+        self.assertTrue(rig.worker.status.watching)
+        rig.run(3)
+        self.assertEqual((rig.worker.status.points, rig.worker.status.cards), (3, 0))
+
+    def test_until_the_points_are_gone(self):
+        rig = self.rig()
+        for left in (3, 1):
+            self.back(rig)
+            self.assertEqual(rig.game.points, left)
+            rig.run(3)
+            rig.game.push_to_city()
+        self.stops(rig, "1 SP Points are too few", 30)
+        self.assertEqual((rig.game.sent, rig.game.points), (2, 1))
+
+    def test_from_wherever_it_arrives(self):
+        for x, z in ((790, 5195), (925, 5330), (1240, 5450), (1194, 5326), (1200, 5000), (1000, 4900), (1345, 5170), (1500, 4900)):
+            for heading in (-120, 60):
+                with self.subTest(x=x, z=z, heading=heading):
+                    rig = self.rig(arrivals=[(x, z, heading)])
+                    self.back(rig)
+                    self.assertEqual((rig.game.sent, rig.game.points), (1, 3))
+
+    def test_a_card_in_the_bag_is_used_first(self):
+        rig = self.rig(cards=2)
+        self.back(rig)
+        self.assertEqual((rig.game.sent, rig.game.cards, rig.game.points), (0, 1, 5))
+
+    def test_only_if_wanted(self):
+        rig = self.rig(buy=False)
+        self.stops(rig, "there is no access card in the bag, so", 30)
+        self.assertEqual((rig.game.sent, rig.game.points), (0, 5))
+
+    def test_too_few_points_do_not_even_make_it_walk(self):
+        for points in (0, 1):
+            rig = self.rig(points=points)
+            self.stops(rig, f"{points} SP Points are too few", 30)
+            self.assertEqual(rig.game.sent, 0)
+
+    def test_start_in_the_city(self):
+        rig = recorded(cards=0)
+        rig.game.with_points(4).push_to_city()
+        rig.run(3)
+        rig.worker.plan(3, True)
+        self.assertIn("no access card in the bag", rig.press("start").text)
+        rig.worker.plan(3, True, True)
+        self.assertEqual(rig.press("start").mode, "city")
+        self.back(rig)
+        self.assertEqual((rig.game.sent, rig.game.points), (1, 2))
+
+    def test_another_price_is_not_paid(self):
+        for price in (((POINTS, 3),), ((POINTS, 2), (7000681, 5)), ((7000681, 2),), ()):
+            with self.subTest(price):
+                rig = self.rig()
+                rig.game.goods_there = tuple(g._replace(price=price) if g.number == ACCESS else g for g in GOODS)
+                self.stops(rig, "no longer costs 2 SP Points")
+                self.assertEqual((rig.game.sent, rig.game.basket), (0, (0, 0)))
+
+    def test_not_sold_any_more(self):
+        rig = self.rig()
+        rig.game.goods_there = tuple(g for g in GOODS if g.number != ACCESS)
+        self.stops(rig, "does not sell")
+
+    def test_further_down_the_list(self):
+        rig = self.rig()
+        rig.game.goods_there = GOODS[3:] + GOODS[:3]
+        self.back(rig)
+        self.assertEqual((rig.game.sent, rig.game.points), (1, 3))
+
+    def test_clicks_that_do_nothing(self):
+        for deaf in (1, 2, 3):
+            with self.subTest(deaf):
+                rig = self.rig()
+                rig.game.deaf = deaf
+                self.back(rig)
+                self.assertEqual((rig.game.sent, rig.game.points), (1, 3))
+
+    def test_the_question_misses_the_first_click(self):
+        rig = self.rig()
+        rig.run(300, until=lambda s: rig.game.asking)
+        rig.game.deaf = 1
+        self.back(rig)
+        self.assertEqual((rig.game.sent, rig.game.points), (1, 3))
+
+    def test_never_bought_twice(self):
+        """The game was told to buy, but the card does not come, or only late."""
+        rig = self.rig()
+        rig.game.delay = 6
+        self.back(rig)
+        self.assertEqual((rig.game.sent, rig.game.points), (1, 3))
+        rig = self.rig()
+        rig.game.delay = None
+        self.stops(rig, "Look at it before you start again")
+        self.assertEqual(rig.game.sent, 1)
+
+    def test_something_else_in_the_basket(self):
+        rig = self.rig()
+        real, done = rig.game.click, []
+
+        def click(x, y, *more):
+            real(x, y, *more)
+            if rig.game.window == "cards" and rig.game.basket[1] and not done:
+                rig.game.basket = done.append(1) or (9, 2)
+        rig.game.click = click
+        self.back(rig)
+        self.assertEqual((rig.game.sent, rig.game.points), (1, 3))
+
+    def test_another_city_or_unreadable_shops(self):
+        rig = self.rig()
+        rig.game.shops_work = False
+        self.stops(rig, "No access card was bought")
+        rig = recorded(cards=0)
+        rig.worker.plan(3, True, True)
+        rig.worker._buy = True
+        self.assertIn("only buy one in city 1051", rig.worker._missing_card(rig.game.state()._replace(map=1052)))
+
+    def test_end_stops_it(self):
+        rig = self.rig()
+        rig.run(300, until=lambda s: rig.game.window == "cards")
+        self.assertEqual(rig.press("stop").mode, "idle")
+        rig.run(20)
+        self.assertEqual((rig.game.sent, rig.game.points), (0, 5))
 
 
 REAL = """

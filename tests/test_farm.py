@@ -37,6 +37,8 @@ class FakeFarm(FakeGame):
         self.can_land, self.works, self.unread, self.lifts = True, True, False, True
         self.heat = self.cool = 22.0            # seconds of fire left for the left one, and when it is cool
         self.blink, self.waits, self.deaf = 0.0, False, False
+        self.swallows, self.clinging = 0, set()     # so many times a panel gets to know that a button is up; not the ship
+        self.leaves = 0                             # times the cursor left the window
         self.hot, self.overheated, self.fired = False, 0, [0.0, 0.0]
         self.fired_flying = self.fired_plain = 0
         self.mobs, self.locked, self.killed = [], None, 0       # [metres to it, what it has left]; the one it fires at
@@ -63,14 +65,15 @@ class FakeFarm(FakeGame):
         elif self.phase == 0:
             super()._frame()
             self.pos = self.pos[0], max(self.pos[1], self.ground + 20), self.pos[2]
-        if "left" in self.buttons and not self.hot and not self.deaf:
+        fires = "left" in self.buttons | self.clinging and not self.hot and not self.deaf
+        if fires:
             self.heat -= 1 / 60
             if self.heat <= 0:
                 self.heat, self.hot, self.overheated = 0.0, True, self.overheated + 1
         else:
             self.heat = min(self.cool, self.heat + self.cool / 600)
             self.hot = self.hot and self.heat < self.cool
-        self.silent = 0.0 if "left" in self.buttons and not self.hot and not self.deaf else self.silent + 1 / 60
+        self.silent = 0.0 if fires else self.silent + 1 / 60
         self.longest = max(self.longest, self.silent)
         if self.buttons and self.phase != LANDED:
             self.fired_flying += 1
@@ -83,7 +86,7 @@ class FakeFarm(FakeGame):
                 self.killed, self.locked, mob[1] = self.killed + 1, None, 1000      # another one comes
         self.frames += 1
         for i, name in enumerate(("left", "right")):
-            if name in self.buttons and self.at == (0, 0) and not (i == 0 and (self.hot or self.deaf)):
+            if name in self.buttons | self.clinging and self.at == (0, 0) and not (i == 0 and (self.hot or self.deaf)):
                 self.fired[i] += 1 / 60
                 self.shots[i] = max(0, self.shots[i] - 2)
 
@@ -92,7 +95,16 @@ class FakeFarm(FakeGame):
             self.waits, self.deaf = False, True     # the press chose the target of a skill, it does not fire
         elif name == "left" and not on:
             self.deaf = False
+        if not on and name in self.buttons and self.swallows:
+            self.swallows -= 1
+            self.clinging.add(name)
+        elif not on and name in self.buttons:
+            self.clinging.discard(name)
         super().button(name, on)
+
+    def leave(self, name):
+        self.leaves += 1
+        self.clinging.clear()                   # the game looks at the real buttons then
 
     def tap(self, key):
         super().tap(key)
@@ -136,7 +148,7 @@ class FakeFarm(FakeGame):
                     frozenset(() if self.hidden else self.using),
                     tuple(self.slots), self.page, frozenset(n for n, until in self.rest.items() if until > self.t),
                     self.phase == LANDED, None if self.locked is None else Target(self.locked + 1, self.mobs[self.locked][1], self.mobs[self.locked][0]),
-                    None if self.pet is None else frozenset(self.pet))
+                    None if self.pet is None else frozenset(self.pet), 7 + self.killed)     # some from before
 
     gear = read
 
@@ -274,6 +286,39 @@ class FarmTest(unittest.TestCase):
         rig.run(1)
         self.assertTrue(any("the left weapon overheated" in what for _, what in rig.worker.log))
 
+    def test_the_game_misses_that_the_button_is_up(self):
+        rig = self.rig()
+        rig.game.boxes = 99
+        self.firing(rig)
+        least = 22.0
+        for i in range(150):
+            if i % 10 == 0:
+                rig.game.swallows = 1
+            rig.run(1)
+            least = min(least, rig.game.heat)
+        self.assertGreater(least, 5)
+        self.assertEqual(rig.game.overheated, 0)
+        self.assertGreater(rig.game.leaves, 8)
+        self.assertTrue(any("went on firing the left weapon" in what for _, what in rig.worker.log))
+        leaves, rig.game.swallows = rig.game.leaves, 0
+        rig.run(60)
+        self.assertLessEqual(rig.game.leaves, leaves + 1)       # only when it is needed
+
+    def test_still_firing_is_not_cold(self):
+        heat, now, left = farm.Heat(), 0.0, 22.0
+        for _ in range(8):                                      # cold from the start
+            now += 0.1
+            heat.may_fire(Weapon("a", 100, left), now)
+        while heat.may_fire(Weapon("a", 100, left), now):
+            now, left = now + 0.1, left - 0.1
+        for _ in range(40):                                     # let go, but the game goes on
+            now, left = now + 0.1, left - 0.1
+            self.assertFalse(heat.may_fire(Weapon("a", 100, left), now))
+
+    def test_the_player_fires_a_weapon_that_is_not_ours(self):
+        heat = farm.Heat()
+        self.assertFalse(any(heat.clings(Weapon("a", 100 - i), False, i / 10) for i in range(50)))
+
     def test_targets_that_are_not_hurt(self):
         rig = self.rig()
         rig.game.mobs = [[900.0, 1000], [1050.0, 1000]]
@@ -294,10 +339,22 @@ class FarmTest(unittest.TestCase):
         self.assertIn("No mob is hurt here", s.text)
         self.assertEqual(rig.game.overheated, 0)
         rig.game.mobs[1][0] = 500.0
-        rig.game.killed = 0
+        killed = rig.game.killed
         s = rig.run(15)
-        self.assertGreater(rig.game.killed, 5)
+        self.assertGreater(rig.game.killed, killed + 5)
         self.assertNotIn("No mob is hurt", s.text)
+
+    def test_mobs_that_die_from_one_shot(self):
+        rig = self.rig()
+        rig.game.mobs, rig.game.hurt = [[900.0, 1000], [2100.0, 1000]], 5000
+        rig.game.boxes = 99
+        self.firing(rig)
+        rig.game.killed = 0
+        s = rig.run(100)
+        self.assertGreater(rig.game.killed, 100)
+        self.assertEqual(rig.game.pressed.count(SHIFT), 0)
+        self.assertNotIn("No mob is hurt", s.text)
+        self.assertRegex(s.text, r"Firing\. \d+ mobs killed\. Ammo")
 
     def test_learns_what_is_too_far(self):
         rig = self.rig()
@@ -678,6 +735,17 @@ class ReaderTest(unittest.TestCase):
         target = reader.read().target
         self.assertEqual(target[:2], (mob, 1018))
         self.assertAlmostEqual(target.far, 500, places=1)
+        other = mem.object(farm.MOB, 3200)
+        mem.put(other + 3172, "<i", 300)
+        mem.put(mem.ship + 3768, "<Q", other)
+        self.assertEqual(reader.read().kills, 0)                # it let go of a living one
+        mem.put(mem.ship + 3768, "<Q", mob)
+        reader.read()
+        mem.put(mob + 3172, "<i", 0)
+        mem.put(mem.ship + 3768, "<Q", other)                   # the game is at the next one already
+        self.assertEqual([reader.read().kills for _ in range(3)], [1, 1, 1])
+        mem.put(other + 3172, "<i", -5)
+        self.assertEqual([reader.read().kills for _ in range(3)], [2, 2, 2])    # dead, but still locked
         mem.put(mem.ship + 3768, "<Q", mem.skills)              # something else, as another player would be
         self.assertIsNone(reader.read().target)
 

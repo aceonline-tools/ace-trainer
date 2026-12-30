@@ -79,6 +79,11 @@ def cards_in(items):
     return sorted((i for i in items if not i.worn and i.cell >= FIRST and CARD in i.name.casefold()), key=lambda i: i.cell)
 
 
+def count_of(items, number):
+    """How many of this item are in the bag, in all its cells."""
+    return sum(i.count for i in items if i.number == number and not i.worn and i.cell >= FIRST)
+
+
 def weapons_in(items):
     """The weapons that could be put on, from the first cell on."""
     return tuple(sorted((i for i in items if not i.worn and i.cell >= FIRST and i.place in WEAPON_PLACES),

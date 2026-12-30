@@ -16,6 +16,17 @@ WATCHED = {"left": 0x01, "right": 0x02, "I": 0x49, "Enter": 0x0D, "Esc": 0x1B}  
 BUTTONS = {"left": (0x01, 0x0002, 0x0004), "right": (0x02, 0x0008, 0x0010)}     # key code, press, let go
 
 
+# The game shows a message there, 352 x 77 pixels, with a button that spends DP. Pixels from the right edge, and from the top
+POPUP = 380, 190, 350
+
+
+def on_popup(spot, size):
+    """True if a click there may hit the game's message on the right. spot: shares of the window, size: its pixels."""
+    wide, top, bottom = POPUP
+    x, y = spot[0] * size[0], spot[1] * size[1]
+    return x > size[0] - wide and (top < y < bottom or 0.26 < spot[1] < 0.48)      # in pixels, or in shares: not known
+
+
 class Pad:
     def __init__(self, pid):
         from ctypes import wintypes as w
@@ -89,12 +100,12 @@ class Pad:
         self._u.GetClientRect(hwnd, ctypes.byref(r))
         return r.right, r.bottom
 
-    def click(self, x, y):
-        """Left click. x, y: shares of the game window, 0,0 is the top left corner."""
+    def click(self, x, y, hold=0.04):
+        """Left click. x, y: shares of the game window, 0,0 is the top left corner. hold: seconds the button is down."""
         self.cursor(2 * x - 1, 2 * y - 1)
         time.sleep(0.04)                    # the game first has to see the cursor there
         self._button(0x0002)
-        time.sleep(0.04)
+        time.sleep(hold)
         self._button(0x0004)
 
     def wheel(self, notches):
@@ -127,6 +138,29 @@ class Pad:
         elif not on and name in self.buttons:
             self.buttons.discard(name)
             self._button(let_go)
+
+    def leave(self, name):
+        """Make the game see that a button is up: it looks at both itself when the cursor leaves and enters its window.
+
+        Without room around the window, the button is pressed and let go once more.
+        """
+        area = self.area()
+        if not area:
+            raise GameError("The game window is not in front any more.")
+        x, y, width, height = area
+        left, top, wide, high = (self._u.GetSystemMetrics(i) for i in (76, 77, 78, 79))     # all screens together
+        middle = x + width // 2, y + height // 2
+        spots = ((middle[0], y - 12), (x - 12, middle[1]), (x + width + 12, middle[1]), (middle[0], y + height + 12))
+        spot = next(((a, b) for a, b in spots if left <= a < left + wide and top <= b < top + high), None)
+        if spot:
+            self._u.SetCursorPos(*spot)
+            time.sleep(0.1)
+        else:
+            _, press, let_go = BUTTONS[name]
+            self._button(press)
+            time.sleep(0.05)
+            self._button(let_go)
+        self.cursor(0, 0)
 
     def _button(self, flag, data=0):
         letting_go = flag in (0x0004, 0x0010)

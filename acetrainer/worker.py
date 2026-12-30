@@ -9,13 +9,13 @@ from collections import deque
 from datetime import datetime
 from typing import NamedTuple, Optional
 
-from acetrainer.bag import Bag, card_worn, cards_in, weapons_in
+from acetrainer.bag import Bag, card_worn, cards_in, count_of, weapons_in
 from acetrainer.farm import BOX, FLYING, KEY_C, Farm, GearReader, SiegeOff, problem
 from acetrainer.flight import Flight, Stopped
 from acetrainer.game import LANDED, AntiCheatActive, Camera, GameError
 from acetrainer.respawn import SAME_SPOT, Respawn, is_dead, pick_route
 from acetrainer.route import Recorder, RouteError
-from acetrainer.shop import Shops
+from acetrainer.shop import CARD_CITY, POINTS, PRICE, Shops
 from acetrainer.streets import CITIES
 from acetrainer.threats import Threats
 from acetrainer.trip import CityTrip, TripRecorder
@@ -45,6 +45,7 @@ class Status(NamedTuple):
     returns: int = 0                    # returns in a row so far
     going_back: bool = False            # goes back in from the city by itself, with an access card
     cards: Optional[int] = None         # access cards in the bag; None: not known
+    points: Optional[int] = None        # SP Points in the bag, which buy them
     card_worn: bool = False             # one is in use
     boxes: Optional[int] = None         # ammo boxes in the bag; None: not known
     weapons: Optional[tuple] = None     # bag.Item, the weapons in the bag that are not worn; None: not known
@@ -101,7 +102,8 @@ class Worker:
         self._job, self._routes = None, []
         self._retry_at = self._began = 0.0
         self._patience = FRONT
-        self._limit, self._plan = 0, (3, False) # returns in a row allowed: now, and (that, use cards) for the next start
+        self._limit, self._plan = 0, (3, False, False)  # returns in a row allowed: now, and (that, use cards, buy them)
+        self._buy = False                       # for the next start. _buy: buy them now
         self._handed_over = None            # when the last flight or respawn ended
         self._broken_off = None             # (route, until when): a flight that ended because the ship was gone
         self._death_done = False            # this death has been dealt with, whatever came of it
@@ -127,9 +129,10 @@ class Worker:
         """The route to the training spot, and all routes, for a return after death."""
         self._orders.put(("route", (route, list(routes))))
 
-    def plan(self, limit, use_cards):
-        """For the next start: at most limit returns in a row, and whether to go back in from the city."""
-        self._orders.put(("plan", (limit, use_cards)))
+    def plan(self, limit, use_cards, buy=False):
+        """For the next start: at most limit returns in a row, whether to go back in from the city, and whether to buy an
+        access card for that when there is none in the bag."""
+        self._orders.put(("plan", (limit, use_cards, buy)))
 
     def farm(self, plan):
         """What to do at the spot, a farm.Plan. None: leave the hunting to the player."""
@@ -248,14 +251,15 @@ class Worker:
             items = self._bag.items()
             cards, self._worn = len(cards_in(items)), card_worn(items)
             boxes, weapons = sum(i.count for i in items if i.number == BOX), weapons_in(items)
+            points = count_of(items, POINTS)
         except Exception as e:
             self._bag, self._bag_at, cards, self._worn = None, self._now() + LOOK_AGAIN, None, False
-            boxes = weapons = None
+            boxes = weapons = points = None
             if not any(what.startswith("bag:") for _, what in self.log):
                 self._note(f"bag: {e}")
         s = self.status
-        if (cards, self._worn, boxes, weapons) != (s.cards, s.card_worn, s.boxes, s.weapons):
-            self._set(cards=cards, card_worn=self._worn, boxes=boxes, weapons=weapons)
+        if (cards, self._worn, boxes, weapons, points) != (s.cards, s.card_worn, s.boxes, s.weapons, s.points):
+            self._set(cards=cards, card_worn=self._worn, boxes=boxes, weapons=weapons, points=points)
 
     def _look_at_gear(self, state):
         """The weapons, skills in use and quick slots. Like the bag, trouble with it must not disturb a flight."""
@@ -360,11 +364,12 @@ class Worker:
             return self._set(text="Not in the game yet.", good=False)
         if not self._route:
             return self._set(text="Record a route first.", good=False)
-        state, (limit, go) = self.status.state, self._plan
+        state, (limit, go, buy) = self.status.state, self._plan
         if not self._trips:
             go = False
-        if state.map in CITIES and (not go or self._no_card()):
-            return self._set(text=f"You are in the city and {'there is no access card in the bag' if go else 'access cards are off'}. "
+        self._buy = go and buy
+        if state.map in CITIES and (not go or self._no_card(state)):
+            return self._set(text=f"You are in the city and {self._missing_card(state) if go else 'access cards are off'}. "
                                   "Go to the training map, "
                                   "then press Home.", good=False)
         if state.map not in CITIES and state.map != self._route.map:
@@ -374,7 +379,8 @@ class Worker:
         if trouble:                             # better now than at the end of the flight
             return self._set(text=trouble, good=False)
         self._limit, self._death_done, self._city_done = limit, False, False
-        self._note(f"training started on map {state.map}, {self.status.cards if go else 'no'} cards")
+        self._note(f"training started on map {state.map}, {self.status.cards if go else 'no'} cards"
+                   + (f", may buy with {self.status.points} SP Points" if self._buy else ""))
         self._set(watching=True, returns=0, going_back=go, good=None, text="Starting.")
         self._pad.bring()
         if state.hp <= 0 or state.map in CITIES:
@@ -401,8 +407,18 @@ class Worker:
         if self.status.mode == "farming":
             self._finish(why, None)
 
-    def _no_card(self):
-        return self.status.cards == 0 and not self._worn
+    def _no_card(self, state):
+        """There is none to use in this city, and none can be bought."""
+        return self.status.cards == 0 and not self._worn and bool(self._missing_card(state))
+
+    def _missing_card(self, state):
+        """Why none can be bought, or an empty text."""
+        none, points = "there is no access card in the bag", self.status.points
+        if not self._buy:
+            return none
+        if state.map != CARD_CITY:
+            return f"{none}, and the app can only buy one in city {CARD_CITY}"
+        return "" if (points or 0) >= PRICE else f"{none}, and {points or 0} SP Points are too few to buy one"
 
     def _begin_city(self, state):
         """In the city, with access cards to use."""
@@ -421,7 +437,7 @@ class Worker:
         except GameError as e:
             shops = None
             self._note(f"shops: {e} The recorded clicks are used instead")
-        self._job = CityTrip(trips, self._route.map, self._bag, self._now(), self._note, shops)
+        self._job = CityTrip(trips, self._route.map, self._bag, self._now(), self._note, shops, self._buy)
         self._set(mode="city", good=None)
 
     def _city(self, state):
@@ -569,7 +585,7 @@ class Worker:
                 self._pad.beep()
         if isinstance(job, Farm):               # its time counts as hunting, from when it began
             self._note(f"farming ended after {self._now() - self._handed_over:.0f} s, "
-                       f"{job.boxes_used} ammo boxes used, {job.unlocks} times another target: {text}")
+                       f"{job.killed} mobs killed, {job.boxes_used} ammo boxes used, {job.unlocks} times another target: {text}")
             if self._pad and self._pad.in_front():
                 self._pad.cursor(0, 0)          # otherwise a ship still in the air would go on turning
         if self.status.mode != "idle":
@@ -632,11 +648,12 @@ class Worker:
             self._city_done = False
         elif not self._city_done and self.status.mode in ("idle", "waiting", "farming"):
             self._leave_farm("Pushed to the city.")
-            if self.status.going_back and not self._no_card():
+            if self.status.going_back and not self._no_card(state):
                 self._begin_city(state)
             elif self.status.watching or self.status.going_back:
                 self._city_done = True
-                self._end_training("You are in the city and there is no access card left to use, so training stopped.")
+                why = self._missing_card(state) if self.status.going_back else "access cards are off"
+                self._end_training(f"You are in the city and {why}, so training stopped.")
         if self._broken_off:
             (route, until), self._broken_off = self._broken_off, None
             if (self.status.watching and self.status.mode == "idle" and state.hp > 0 and state.map == route.map

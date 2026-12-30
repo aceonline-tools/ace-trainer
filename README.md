@@ -23,11 +23,16 @@ Start flies to the end of the chosen route, or stays there if you are within 500
   spot, it takes the nearest. After too many deaths in a row it stops; 5 minutes of hunting start the count again.
 - When the time runs out and the game pushes you to the city, it accepts the supply panel with Enter, finds an access
   card in the bag and uses it, walks to the warp shop, goes back in and flies the route. If the map does not open, it tries again at the NPC (3
-  tries). With no cards left it stops and beeps. "Access cards" on the Train tab turns this off.
+  tries). With no cards left it buys one if that is ticked, else it stops and beeps. "Access cards" on the Train tab turns
+  this off.
 - When the ship cannot be read for a moment on the way (up to a minute), it flies on afterwards.
 
 Moving the mouse or pressing other keys does not stop a flight. After it arrives, move the mouse to take over (not while
-it farms: then only End stops it). Keep the game in front. Training is off each time the app starts.
+it farms: then only End stops it). Keep the game in front: it takes no keys and clicks otherwise, and the app waits with
+"Click into the game". If Windows runs in a virtual machine, this only counts inside of it: the computer around it is free
+for other programs. Training is off each time the app starts.
+
+Farm only on maps where the server allows it: those that need the access card.
 
 "Land and fire (A-gear)" on the Train tab farms at the spot, from the ground. It is off at first. At the end of the route:
 
@@ -40,7 +45,9 @@ it farms: then only End stops it). Keep the game in front. Training is off each 
 4. It holds the left and the right mouse button, for the weapons you chose, until End, a death, or the end of the time.
    It reads the heat of each weapon and fires in bursts: it lets go when 30 % of a weapon's fire is left, so that it never
    overheats, and fires again when another quarter is back. For the Rantea that is about 5.5 s of fire and 2.5 s of rest.
-   The game itself fires the right one only at what is in its range.
+   The game itself fires the right one only at what is in its range. If a weapon goes on firing after its button was let
+   go, because a panel of the game took that click, the cursor leaves the window for a moment: then the game looks at the
+   buttons again.
 
 Meanwhile it uses what is ticked: an ammo box when a weapon is down to 15 % of its shots, and Chống VK cao cấp whenever it
 can be used again. All of them have to be on a quick slot, on any page; it turns the pages with Tab. The tab shows the key
@@ -48,8 +55,8 @@ of each. Repair and SP kits are left to the pet: "Pet" switches its two sockets 
 off. Their keys switch them off as well, so they are only pressed while the game shows that they are off.
 
 The game keeps a target until it is dead, even if it is too far away or behind a hill. If two seconds of firing do not hurt
-the target, the app presses Shift, and the game takes another one. If no mob is hurt for a minute, the window says so: the
-spot is a bad one then. Choose an open place, not one next to a rock. The siege skill is switched off by the app to change a
+the target, the app presses Shift, and the game takes another one. The window shows how many mobs were killed. If no mob is hurt
+for a minute, it says so: the spot is a bad one then. Choose an open place, not one next to a rock. The siege skill is switched off by the app to change a
 weapon or to take off, as the game allows neither while it is on.
 
 "Left button" and "Right button" list the weapons you wear and those in your bag, with their names and shots as the game
@@ -64,6 +71,9 @@ urgent missile, and how many (×3). The colour follows that distance: green from
 Without seconds it is not heading for you at that moment. Labels that would cover each other become one. If the game's camera cannot be read, one line in the status text shows the same with the direction in
 words. "Off" hides all of it. It does not dodge. Normal bullets are not shown.
 
+In the city it never clicks right of the middle at the height where the game shows its check-in message, as that has a
+button that spends DP.
+
 City trips: record one in each city. More trips from other arrival places make it surer.
 
 At the warp shop it points at a part of the shop, checks in the game's memory that the cursor is really on it, clicks, and
@@ -76,6 +86,13 @@ Access cards: it reads the bag from the game's memory, so a card can be in any c
 are left. It knows them by name ("Vào Map Cho Phép Auto", any duration). It opens the bag, scrolls to the first card,
 double-clicks it and checks that the card is gone. If the double click changed another item instead, it stops at once.
 The whole bag window must be inside the game window. Of the other game windows it sees only the shops.
+
+"Buy one when the bag has none" is off at first. Then, only when there is no card in the bag and none in use, the app walks
+to the Killmark Shop (upstairs, next to the leaderboard) and buys one 3 hour card for 2 SP Points. It reads the list, the price
+and the basket from the game's memory: it presses the tick only with exactly one card in the basket, says Yes only to the
+question that follows, and then waits for the card to be in the bag. It never pays a higher price or with anything else, and
+once the game has been told to buy, it does not try a second time: if no card comes, it stops and beeps. With fewer than 2 SP
+Points it stops as well. It knows the way only in city 1051.
 
 In the city it uses the game's own camera controls: the wheel to move the camera back after arriving, and the right
 mouse button to look down from above while walking, so that less hides the ground, to turn the camera towards the way when

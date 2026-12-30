@@ -17,10 +17,11 @@ from PySide6.QtWidgets import (
 from acetrainer.farm_fields import FarmFields
 from acetrainer.overlay import PLACES, Labels, Overlay
 from acetrainer.route import Store
+from acetrainer.shop import CARD_CITY, PRICE
 from acetrainer.streets import CITIES, TripStore
 from acetrainer.zoom import CHANGED
 
-VERSION = "0.11.0"
+VERSION = "0.12.0"
 ACCENT = "#4f46e5"
 GOOD, WAIT, BAD, QUIET = "#16a34a", "#d97706", "#e11d48", "#808080"      # readable on light and dark
 LINGER = 100            # refreshes (10 s) a result stays above the game when nothing is going on
@@ -208,6 +209,7 @@ class Window(QWidget):
         settings = self._load_settings()
         self.limit.setValue(settings["returns"] if isinstance(settings.get("returns"), int) else 3)
         self.use.setChecked(settings.get("use cards") is not False)
+        self.buy.setChecked(settings.get("buy cards") is True)
         self.place.setCurrentText(settings["overlay"] if settings.get("overlay") in PLACES else "Top centre")
         self.view_changed = settings.get("view changed") is True        # still True: the app was killed meanwhile
         if self.view_changed:
@@ -221,6 +223,7 @@ class Window(QWidget):
         self.saved.currentIndexChanged.connect(self.routes.setCurrentIndex)
         self.limit.valueChanged.connect(self._plan)
         self.use.toggled.connect(self._plan)
+        self.buy.toggled.connect(self._plan)
         self.place.currentIndexChanged.connect(self._save_settings)
         self.farm.changed.connect(self._plan)
         self.farm.resized.connect(self._fit)
@@ -269,7 +272,9 @@ class Window(QWidget):
     def _train_tab(self):
         self.routes, self.length = QComboBox(), label()
         self.use, self.limit, self.place = QCheckBox("Use the next one when the time runs out"), QSpinBox(), QComboBox()
-        self.use_note = label()
+        self.buy, self.use_note = QCheckBox("Buy one when the bag has none"), label()
+        self.buy.setToolTip(f"One at a time, for {PRICE} SP Points each. It never pays with DP, and only knows the shop in "
+                            f"city {CARD_CITY}.")
         self.limit.setRange(1, 99)
         self.limit.setSuffix(" deaths in a row")
         self.limit.setToolTip("After 5 minutes of hunting the count starts again.")
@@ -286,6 +291,7 @@ class Window(QWidget):
         form.addRow("", self.length)
         self.farm = FarmFields(form, WAIT)
         form.addRow("Access cards", self.use)
+        form.addRow("", self.buy)
         form.addRow("", self.use_note)
         form.addRow("Stop after", row(self.limit))
         form.addRow("Status on the game", row(self.place))
@@ -377,7 +383,8 @@ class Window(QWidget):
     def _save_settings(self, *_):
         route = self.routes.currentData()
         settings = {"id": int(self.ident.text() or 0), "route": route.path.name if route else None,
-                    "returns": self.limit.value(), "use cards": self.use.isChecked(), "overlay": self.place.currentText(),
+                    "returns": self.limit.value(), "use cards": self.use.isChecked(),
+                    "buy cards": self.buy.isChecked(), "overlay": self.place.currentText(),
                     "view changed": self.view_changed, "farm": self.farm.values()}
         try:
             self.settings_file.parent.mkdir(parents=True, exist_ok=True)
@@ -386,7 +393,7 @@ class Window(QWidget):
             self.message = f"Could not save the settings: {e.strerror}."
 
     def _plan(self, *_):
-        self.worker.plan(self.limit.value(), self.use.isChecked())
+        self.worker.plan(self.limit.value(), self.use.isChecked(), self.buy.isChecked())
         self.worker.farm(self.farm.plan())
         self._save_settings()
 
@@ -534,11 +541,15 @@ class Window(QWidget):
         self.ident.setEnabled(free)
         self.limit.setEnabled(free)
         self.use.setEnabled(free and trips)
+        self.buy.setEnabled(free and trips and self.use.isChecked())
         self.farm.show_state(s, free)
         count = ("Found in the bag by themselves, in any cell." if not s.connected
                  else "The bag cannot be read, so cards cannot be used." if s.cards is None
                  else f"{s.cards} in the bag, in any cell." if s.cards else "None in the bag.")
         count += " One is in use." if s.connected and s.card_worn else ""
+        if s.connected and s.points is not None and self.use.isChecked() and self.buy.isChecked():
+            more = s.points // PRICE
+            count += f" {s.points} SP Points, enough to buy {more or 'none'}{' more' if more else ''}."
         self.use_note.setText(count if trips else count + " To use them, record a city trip in Setup.")
 
     def _show_steps(self, s, idle, training):

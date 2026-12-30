@@ -4,6 +4,7 @@ from __future__ import annotations
 import math
 
 from acetrainer.lookout import heading, wrap
+from acetrainer.pad import on_popup
 from acetrainer.route import distance_to_segment
 from acetrainer.streets import flat
 
@@ -47,7 +48,7 @@ class Walker:
         self.best, self.best_at = math.inf, now
         self.clicked_at, self.clicked, self.clicked_from, self.misses = -math.inf, None, None, 0
         self.last, self.moved_at = None, now
-        self.clicks = 0
+        self.clicks, self.size = 0, (1008, 729)
 
     def step(self, state, view, pad, now):
         """Returns True when it stands at the end. Raises Blocked."""
@@ -120,6 +121,7 @@ class Walker:
         return next((p for p in points if flat(p, points[0]) >= ahead and flat(p, pos) >= SHORTEST), points[-1])
 
     def _click(self, state, target, view, pad, now):
+        self.size = pad.size() or self.size
         pos, on_way = state.pos, self.misses <= len(NEARER)
         if on_way and self.misses:
             target = self._on_way(pos, NEARER[self.misses - 1])
@@ -149,19 +151,17 @@ class Walker:
                            *(round(v, 3) for v in spot)))
         pad.click(*spot)
 
-    @staticmethod
-    def _free(spot):
-        return spot and LEFT <= spot[0] <= RIGHT and TOP <= spot[1] <= BOTTOM
+    def _free(self, spot):
+        return spot and LEFT <= spot[0] <= RIGHT and TOP <= spot[1] <= BOTTOM and not on_popup(spot, self.size)
 
-    @staticmethod
-    def _towards(state, angle, view):
+    def _towards(self, state, angle, view):
         """The place is not on the screen: the free part of the screen that leads most nearly that way."""
         pos, best, score = state.pos, (0.5, 0.4), math.inf
         for i in range(12):
             for j in range(10):
                 x, y = LEFT + (RIGHT - LEFT) * i / 11, TOP + (BOTTOM - TOP) * j / 9
                 p = view.on_ground(x, y, pos[1])
-                if p is None or not NEAREST <= flat(p, pos) <= FAR:
+                if p is None or not NEAREST <= flat(p, pos) <= FAR or on_popup((x, y), self.size):
                     continue
                 along = (p[0] - pos[0]) * state.dir[0] + (p[2] - pos[2]) * state.dir[2]
                 if along / flat(p, pos) < BACKWARDS:

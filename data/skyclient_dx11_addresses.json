@@ -60,6 +60,13 @@
    "exe_offset": 16935448,
    "exe_offset_hex": "0x1026a18",
    "address": 5385644568
+  },
+  "message_boxes": {
+   "class": "CINFWindow",
+   "exe_offset": 16935352,
+   "exe_offset_hex": "0x10269b8",
+   "address": 5385644472,
+   "note": "what shows the questions of the game"
   }
  },
  "fields": {
@@ -246,6 +253,11 @@
    "rows_scrolled": {
     "offset": 140,
     "type": "i32"
+   },
+   "list_rectangle": {
+    "offset": 144,
+    "type": "i32[4]",
+    "note": "left, top, right, bottom in pixels of the game window"
    }
   },
   "CSceneData": {
@@ -522,7 +534,7 @@
    "hp": {
     "offset": 3172,
     "type": "i32",
-    "note": "what it has left"
+    "note": "what it has left. A dead one stays in memory for about a second with 0"
    },
    "kind": {
     "offset": 3176,
@@ -566,6 +578,100 @@
     "offset": 108,
     "type": "u8",
     "note": "where it is worn: 2 left weapon, 4 right weapon, 99 nowhere"
+   }
+  },
+  "CINFCityInfinityShop": {
+   "ok_button": {
+    "offset": 112,
+    "type": "pointer CINFImageBtn"
+   },
+   "cancel_button": {
+    "offset": 120,
+    "type": "pointer CINFImageBtn"
+   },
+   "scroll_bar": {
+    "offset": 200,
+    "type": "pointer CINFArenaScrollBar",
+    "note": "8 rows of 38 pixels"
+   },
+   "open_tab": {
+    "offset": 224,
+    "type": "i32",
+    "note": "0 to 4"
+   },
+   "chosen": {
+    "offset": 228,
+    "type": "i32[5]",
+    "note": "entry chosen in each tab, -1 = none"
+   },
+   "goods": {
+    "offset": 272,
+    "type": "std::vector of goods_record[5]",
+    "note": "one vector for each tab, 24 bytes apart"
+   },
+   "basket_id": {
+    "offset": 392,
+    "type": "u32",
+    "note": "own number of the goods to be bought"
+   },
+   "basket_count": {
+    "offset": 408,
+    "type": "i32"
+   }
+  },
+  "goods_record": {
+   "shop_number": {
+    "offset": 0,
+    "type": "u32"
+   },
+   "own_number": {
+    "offset": 4,
+    "type": "u32"
+   },
+   "item": {
+    "offset": 8,
+    "type": "u32",
+    "note": "item number"
+   },
+   "count": {
+    "offset": 16,
+    "type": "u64"
+   },
+   "price": {
+    "offset": 24,
+    "type": "5 times: u32 item number, 4 bytes unused, u64 count",
+    "note": "what has to be given for it; the record is 104 bytes long"
+   }
+  },
+  "CINFImageBtn": {
+   "place": {
+    "offset": 104,
+    "type": "float[4]",
+    "note": "x, y, width, height in pixels of the game window"
+   }
+  },
+  "CINFWindow": {
+   "message_boxes": {
+    "offset": 232,
+    "type": "std::vector of pointers CINFMessageBox",
+    "note": "the open ones"
+   }
+  },
+  "CINFMessageBox": {
+   "kind": {
+    "offset": 64,
+    "type": "i32",
+    "note": "119 = buy from CINFCityInfinityShop"
+   },
+   "place": {
+    "offset": 68,
+    "type": "i32[4]",
+    "note": "x, y, width, height. Yes is 30 pixels left and No 30 right of the middle, 24 below it"
+   },
+   "text": {
+    "offset": 112,
+    "type": "text",
+    "note": "cp1258"
    }
   }
  }
