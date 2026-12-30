@@ -45,6 +45,19 @@ fn new_name(folder: &Path, prefix: &str) -> String {
     }
 }
 
+/// `name` if it is a plain file name like `route-123.json`: right start, `.json`, nothing that leaves the folder.
+/// A route's id comes from outside (the UI's command), so it is checked before it becomes a path.
+fn plain_name<'a>(name: &'a str, prefix: &str) -> io::Result<&'a str> {
+    let body = name.strip_prefix(prefix).and_then(|n| n.strip_suffix(".json"));
+    match body {
+        Some(b) if !b.is_empty() && b.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_') => Ok(name),
+        _ => Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            format!("not a route file name: {name:?}"),
+        )),
+    }
+}
+
 fn good_points(points: &[[f64; 3]]) -> bool {
     points.iter().all(|p| p.iter().all(|v| v.is_finite()))
 }
@@ -159,14 +172,21 @@ impl RouteStore {
 
     /// Saves it; a new route gets its file name.
     pub fn save(&self, route: &mut Route) -> io::Result<()> {
-        let id = route.id.get_or_insert_with(|| new_name(&self.0, "route-")).clone();
+        let id = match &route.id {
+            Some(id) => plain_name(id, "route-")?.to_owned(),
+            None => new_name(&self.0, "route-"),
+        };
+        route.id = Some(id.clone());
         let points: Vec<[f64; 3]> = route.points.iter().map(|p| p.map(round1)).collect();
         let text = json!({"name": route.name, "map": route.map, "points": points}).to_string();
         write_file(&self.0.join(id), &text)
     }
 
     pub fn delete(&self, route: &Route) -> io::Result<()> {
-        route.id.as_ref().map_or(Ok(()), |id| remove(&self.0.join(id)))
+        match &route.id {
+            Some(id) => remove(&self.0.join(plain_name(id, "route-")?)),
+            None => Ok(()),
+        }
     }
 }
 
@@ -372,6 +392,34 @@ mod tests {
         assert_eq!(store.load().0[1].name, "Mới"); // "mới" sorts after "bãi"
         store.delete(&renamed).unwrap();
         assert_eq!(store.load().0.len(), 1);
+    }
+
+    #[test]
+    fn route_id_must_be_a_plain_route_file_name() {
+        let t = Temp::new("route-id");
+        let store = RouteStore(t.0.clone());
+        fs::create_dir_all(&t.0).unwrap();
+        fs::write(t.0.join("settings.json"), "keep").unwrap();
+        for bad in [
+            "settings.json",
+            "../x.json",
+            "route-../x.json",
+            "route-a/b.json",
+            "route-a\\b.json",
+            "route-.json",
+            "route-1.txt",
+            "",
+        ] {
+            let mut r = route("x");
+            r.id = Some(bad.to_string());
+            assert!(store.save(&mut r).is_err(), "save {bad:?}");
+            assert!(store.delete(&r).is_err(), "delete {bad:?}");
+        }
+        assert_eq!(fs::read_to_string(t.0.join("settings.json")).unwrap(), "keep");
+        let mut ok = route("x");
+        ok.id = Some("route-1.json".into());
+        store.save(&mut ok).unwrap();
+        store.delete(&ok).unwrap();
     }
 
     #[test]

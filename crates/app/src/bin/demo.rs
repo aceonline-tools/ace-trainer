@@ -22,6 +22,9 @@ fn main() {
         .skip_while(|a| a != "--probe")
         .nth(1)
         .map(PathBuf::from);
+    if let Some(folder) = &probe {
+        std::fs::create_dir_all(folder).expect("cannot create the probe folder");
+    }
     let ui = Demo::new().expect("cannot open the window");
     ui.set_heading(strings::HEADING.into());
     let engine = Rc::new(SimEngine::start({

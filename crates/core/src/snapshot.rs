@@ -47,6 +47,12 @@ impl<T: PartialEq> PartialEq for Shared<T> {
 #[derive(Clone, Debug, PartialEq)]
 pub struct Snapshot {
     pub link: Link,
+    /// Training is on: it flies back by itself after a death. The UI picks its main button from this and the
+    /// phase: recording a route or a trip shows "save" or "give up" (training does not matter then); otherwise
+    /// `training` or a phase other than `Idle` shows Stop and locks the settings, routes and ID; only
+    /// `!training` with `Idle` shows Start. It can be true while the phase is `Idle`, for example in a city
+    /// where no trip is recorded.
+    pub training: bool,
     pub phase: Phase,
     /// Where the ship is, if it can be read.
     pub ship: Option<Ship>,
@@ -55,6 +61,13 @@ pub struct Snapshot {
     /// Returns in a row so far; the limit is `settings.returns`.
     pub returns_used: u32,
     pub cards: Cards,
+    /// An access card is in use now, whatever the phase.
+    pub card_worn: bool,
+    /// What there is to say about the changed camera view (a problem, or what is held); empty if nothing.
+    pub camera_note: String,
+    /// Lines for "Copy report" beyond the log: the last flight (route, trace) and the last walk in a city.
+    /// The engine fills it; the UI only copies it.
+    pub report: Shared<String>,
     /// The chosen route is the one whose `id` is `settings.route`.
     pub routes: Shared<RouteInfo>,
     pub trips: Shared<TripInfo>,
@@ -66,11 +79,15 @@ impl Default for Snapshot {
     fn default() -> Self {
         Snapshot {
             link: Link::NotConnected(Reason::NoCharacterId),
+            training: false,
             phase: Phase::Idle,
             ship: None,
             missiles: Vec::new(),
             returns_used: 0,
             cards: Cards::Unknown,
+            card_worn: false,
+            camera_note: String::new(),
+            report: Shared::default(),
             routes: Shared::default(),
             trips: Shared::default(),
             settings: Settings::default(),
@@ -148,8 +165,12 @@ pub enum Cards {
 pub struct Ship {
     pub map: i64,
     pub pos: [f64; 3],
+    pub hp: f64,
+    pub hp_max: u32,
 }
 
+/// The overlay labels (their screen positions, the game window's rectangle) are not here: the overlay is
+/// Win32 inside the Windows engine and does not read this snapshot.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Missile {
     pub away_m: f64,
