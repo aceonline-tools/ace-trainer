@@ -8,6 +8,7 @@ from acetrainer.flight import Stopped
 from acetrainer.game import GameError
 from acetrainer.lookout import Lookout, heading, wrap
 from acetrainer.route import RouteError
+from acetrainer.shop import Warp
 from acetrainer.streets import CITIES, Streets, Trip, flat
 from acetrainer.walker import Blocked, Walker
 
@@ -146,18 +147,24 @@ def without_card(actions):
 class Player:
     """Repeats recorded clicks and keys. step() gives None while busy, then "done", "walked" or "unseen"."""
 
-    def __init__(self, actions, now, height=0.5, strict=False):
-        self.actions, self.height, self.i, self.strict = actions, height, 0, strict
+    def __init__(self, actions, now, height=0.5, strict=False, level=False):
+        """strict: the camera has to look at the NPC from the recorded side, level: and as steeply."""
+        self.actions, self.height, self.i, self.strict, self.level = actions, height, 0, strict, level
         self.due, self.open = now + 0.5, False
         self.stood = self.spot = None           # where it stood, and where the NPC was clicked
 
     def off(self, view):
-        """Degrees by which the camera looks at the NPC from another side than in the recording. The zoom does not matter."""
+        """Degrees by which the camera has to turn to the right, and further down, to look at the NPC as in the recording.
+
+        The zoom does not matter. The NPC is somewhere on the recorded line of sight, so from elsewhere the place is vague.
+        """
         place = next((a[4] for a in self.actions[self.i:] if a[4]), None)
         if not place:
-            return 0.0
-        npc, eye = [a + (b - a) * self.height for a, b in zip(place[:3], place[3:])], view.eye()
-        return wrap(heading(place[0] - place[3], place[2] - place[5]) - heading(npc[0] - eye[0], npc[2] - eye[2]))
+            return 0.0, 0.0
+        (low, high), eye = (place[:3], place[3:]), view.eye()
+        npc = [a + (b - a) * self.height for a, b in zip(low, high)]
+        return (wrap(heading(low[0] - high[0], low[2] - high[2]) - heading(npc[0] - eye[0], npc[2] - eye[2])),
+                math.degrees(math.atan2(high[1] - low[1], flat(low, high)) - math.atan2(eye[1] - npc[1], flat(eye, npc))))
 
     def step(self, state, view, pad, now):
         far = flat(state.pos, self.stood) if self.stood else 0.0
@@ -175,7 +182,8 @@ class Player:
             if place and view:
                 spot = view.project([a + (b - a) * self.height for a, b in zip(place[:3], place[3:])])
                 seen = spot and 0.03 < spot[0] < 0.97 and 0.05 < spot[1] < 0.85
-                if not seen or self.strict and abs(self.off(view)) > TURNED:
+                aside, down = map(abs, self.off(view))
+                if not seen or self.strict and aside > TURNED or self.level and down > TURNED:
                     return "unseen"
                 x, y = self.spot = spot
             pad.click(x, y)
@@ -193,14 +201,15 @@ class Player:
 class CityTrip:
     """From the arrival in the city to the training map. trips: all of this city, from old to new."""
 
-    def __init__(self, trips, target, bag, now, note=lambda text: None):
-        """bag: a Bag, or None if it cannot be read."""
+    def __init__(self, trips, target, bag, now, note=lambda text: None, shops=None):
+        """bag, shops: a Bag and Shops, or None if they cannot be read. Without shops the recorded clicks are repeated."""
         self.trip, self.trips, self.target, self.bag, self.note = trips[-1], trips, target, bag, note
+        self.shops, self.warp = shops, None
         self.streets, self.lookout = Streets(trips), Lookout(note)
         self.go, self.seen_at, self.doing = now + COUNTDOWN, now, self._count
         self.viewed_at = now
         self.player = self.walker = self.arrived_at = self.using = None
-        self.tries = self.misses = self.again = self.repeats = 0
+        self.tries = self.misses = self.again = self.repeats = self.closed = 0
         self.avoid, self.legs = [], []
         self.stuck_at, self.stuck, self.escapes = None, 0, 0
         self.card_used, self.walked = "", False      # card_used: "used", or "worn" if one was running already
@@ -248,13 +257,18 @@ class CityTrip:
                 except GameError:
                     pass
             return f"In the city. Using the next access card in {self.go - now:.0f} s. F10 cancels."
-        if tuple(pad.size() or self.trip.window) != self.trip.window:
-            raise Stopped("The game window has another size than when the city trip was recorded "
-                          f"({self.trip.window[0]} x {self.trip.window[1]}).")
+        if not self.shops:
+            self._same_size(pad)
         self.note(f"arrived in city {state.map} at {[round(v) for v in state.pos]}")
         self.player = Player(SUPPLY, now)       # whatever the player clicked there
         self.doing = self._supply
         return "Supply panel."
+
+    def _same_size(self, pad):
+        """Recorded places on the screen are only right in a window of the same size."""
+        if tuple(pad.size() or self.trip.window) != self.trip.window:
+            raise Stopped("The game window has another size than when the city trip was recorded "
+                          f"({self.trip.window[0]} x {self.trip.window[1]}).")
 
     def _supply(self, state, view, pad, now):
         if self.player.step(state, view, pad, now):
@@ -303,6 +317,7 @@ class CityTrip:
         which then take the clicks. So it is pressed only when nothing else explains it, and once more if no click
         works after it."""
         here, w = [round(v) for v in state.pos], self.walker
+        self.lookout.other()
         if self.stuck_at is None or flat(state.pos, self.stuck_at) > 3:
             self.stuck_at, self.stuck, self.escapes = state.pos, 0, 0
         self.stuck += 1
@@ -324,18 +339,45 @@ class CityTrip:
             raise Stopped(f"The character is stuck at {here} in city {state.map}. Record a trip from there.")
         self._walk_to_npc(state, now)
 
+    def _shop_open(self, state, pad, now):
+        """A click for walking may have opened a shop. True if so; it is used, or closed."""
+        try:
+            opened = self.shops and self.shops.open()
+        except GameError as e:
+            self._without_shops(e)
+            return False
+        if not opened or self.closed >= ESCAPES:
+            return False
+        if opened[1] and not self.legs and flat(state.pos, self.streets.points[self.streets.goal]) <= NEAR_NPC:
+            self.note("the warp shop is open already")
+            self._use(now)
+        else:
+            self.closed += 1
+            self.note(f"shop {opened[0]} was opened on the way, closing it")
+            pad.tap(CODES["Esc"])
+            self._walk_to_npc(state, now)
+        return True
+
+    def _without_shops(self, why):
+        self.note(f"shops: {why} The recorded clicks are used instead")
+        self.shops = None
+
     def _walk(self, state, view, pad, now):
+        if self._shop_open(state, pad, now):
+            return "Walking to the NPC."
         w = self.walker
         lost = not any(state.dir)
         if lost and not self.lame:
             self.lame = True
             self.note(f"the game has lost the character's direction at {[round(v) for v in state.pos]}, so it is invisible")
         if lost and flat(state.pos, self.streets.points[self.streets.goal]) <= NEAR_NPC:
-            self.legs, self.again = [], TRIES           # it may not be able to walk, but it can click the NPC
+            # It may not be able to walk, but it can click the NPC.
+            self.legs, self.again = [], TRIES if self.lookout.stuck else TRIES - 1
             self._use(now)
             return "At the NPC."
-        if not self.lookout.step_back(state.pos, view, pad, now):
-            return "Moving the camera back."
+        # From above first: the game does not let the camera back while something is behind it.
+        if not (self.lookout.rise(view, pad, now) and self.lookout.step_back(state.pos, view, pad, now)):
+            return "Moving the camera above the character."
         try:
             if w.step(state, view, pad, now):
                 if self.legs:
@@ -357,21 +399,62 @@ class CityTrip:
         self._open_map(now) if self.card_used else self._use_card(now)
 
     def _open_map(self, now):
-        self.player, self.doing = Player(self.at_npc, now, HEIGHTS[(self.tries + self.misses + self.repeats) % len(HEIGHTS)],
-                                          strict=self.again < TRIES), self._npc
+        if self.shops:
+            self.warp, self.doing = Warp(self.shops, self.target, self.trip.way[-1], now, self.note), self._warp
+            return
+        strict, height = self.again < TRIES, HEIGHTS[(self.tries + self.misses + self.repeats) % len(HEIGHTS)]
+        self.player = Player(self.at_npc, now, height, strict, strict and not self.lookout.upright.stuck)
+        self.doing = self._npc
+
+    def _warp(self, state, view, pad, now):
+        try:
+            result = self.warp.step(view, pad, now)
+        except GameError as e:
+            if pad.in_front():
+                self._without_shops(e)
+                self._open_map(now)
+                return "At the NPC."
+            raise
+        if result == "done":
+            self.go, self.doing = now + (REPEAT if self.repeats < REPEATS else LOADING), self._load
+        elif result:
+            self.misses += 1
+            self.note(f"miss {self.misses}: " + ("no part of the warp shop can be clicked from here" if result == "unseen"
+                                                 else "the warp shop did not work"))
+            if self.misses >= TRIES:
+                self._without_shops("The warp shop cannot be used.")
+            self.lookout.other()
+            self._leave(pad, now)
+        return f"At the NPC, try {self.tries + 1} of {TRIES}."
+
+    def _leave(self, pad, now):
+        """Come again, with no shop open if that can be known."""
+        try:
+            if self.shops and self.shops.open():
+                pad.tap(CODES["Esc"])
+        except GameError:
+            if not pad.in_front():
+                raise
+        self._come_again(now)
 
     def _npc(self, state, view, pad, now):
+        if not self.player.i:
+            self._same_size(pad)
         result = self.player.step(state, view, pad, now)
         if result == "unseen" and self.again < TRIES:
             self.again += 1
-            if self.lookout.stuck:
+            if self.lookout.stuck and abs(self.player.off(view)[0]) > TURNED:
                 self.note("the camera stands differently, coming to the NPC again")
                 self._come_again(now)
             else:
-                self.note(f"turning the camera by {self.player.off(view):.0f} degrees to the NPC")
+                self.note("turning the camera to the NPC by {:.0f} degrees, and {:.0f} down".format(*self.player.off(view)))
                 self.doing = self._aim
         elif result == "done":
             self.go, self.doing = now + (REPEAT if self.repeats < REPEATS else LOADING), self._load
+        elif result == "walked" and self.player.i > 1 and self.repeats < REPEATS:
+            self.repeats, self.again = self.repeats + 1, TRIES
+            self.note(f"the NPC's window was not open yet, clicking again from here{self._clicked()}")
+            self._open_map(now + 1)             # it may open any moment, and then the camera cannot be turned
         elif result:
             self.misses += 1
             self.note(f"miss {self.misses}: the click did not hit the NPC or its window{self._clicked()}")
@@ -381,18 +464,22 @@ class CityTrip:
         return f"At the NPC, try {self.tries + 1} of {TRIES}."
 
     def _aim(self, state, view, pad, now):
-        if self.lookout.turn(self.player.off(view), view, pad, now, TURNED / 2):
+        aside, down = self.player.off(view)
+        if self.lookout.turn(aside, view, pad, now, TURNED / 2) and self.lookout.tilt(down, view, pad, now, TURNED / 2):
             self._open_map(now)
         return "Turning the camera to the NPC."
 
     def _clicked(self):
         """For the report: where the NPC was clicked, and how many of the clicks were made."""
         p = self.player
+        if self.shops:
+            return ""
         return f" (NPC clicked at {p.spot[0]:.3f} {p.spot[1]:.3f}, click {p.i} of {len(p.actions)})" if p.spot else ""
 
     def _load(self, state, view, pad, now):
         if now >= self.go and self.repeats < REPEATS:
             self.repeats += 1                   # works whether the NPC's window is open or not
+            self.again = min(self.again, TRIES - 1)         # if it is not, the camera may have to be turned first
             self.note(f"the map did not change, clicking again from here{self._clicked()}")
             self._open_map(now)
         elif now >= self.go:
@@ -402,5 +489,5 @@ class CityTrip:
             self.note(f"try {self.tries}: the map did not change{self._clicked()}")
             if self.tries >= TRIES:
                 raise Stopped(f"Could not enter the training map in {TRIES} tries.")
-            self._come_again(now)               # whether the NPC's window is open shows on the way
+            self._leave(pad, now)               # whether the NPC's window is open shows on the way
         return "Waiting for the training map."

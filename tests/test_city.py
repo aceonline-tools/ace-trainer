@@ -2,9 +2,11 @@ import math
 import queue
 import random
 import unittest
+from unittest import mock
 
 from acetrainer.game import GameError
-from acetrainer.route import Route
+from acetrainer import lookout
+from acetrainer.route import Route, distance_to_segment
 from acetrainer.streets import Streets, Trip, flat
 from acetrainer.trip import CODES, TripRecorder, without_card
 from tests.fake_city import (CITY, END, ENTRY, FLOORS, HIGH, LOW, NPC, SLOT, TICK, TRAINING, WINDOW, FakeCity, floor)
@@ -18,6 +20,7 @@ ROUTE = Route("training", TRAINING, [(800, 1000, 9440), (1500, 1000, 8600), (250
 
 class CityRig(Rig):
     """The whole app against the fake city. hand_* is the player."""
+    reads_shops = True
 
     def __init__(self, **city):
         super().__init__()
@@ -25,7 +28,7 @@ class CityRig(Rig):
         w = self.worker
         w._make_pad, w._hotkeys, w._now = lambda pid: self.game, self.game.hotkeys, lambda: self.game.t
         w._make_camera, w._make_watcher = lambda mem: self, self._watch
-        w._make_bag = lambda mem, ship: self
+        w._make_bag, w._make_shops = lambda mem, ship: self, self._shops
         w.choose(ROUTE, [ROUTE])
         self.run(0.2)
 
@@ -49,6 +52,11 @@ class CityRig(Rig):
 
     def window(self):
         return self.game.read_window()
+
+    def _shops(self, mem):
+        if not self.reads_shops:
+            raise GameError("The shops are not at their known place.")
+        return self.game
 
     def _watch(self, pad):
         rig, self.watching = self, True
@@ -141,8 +149,15 @@ def recorded(**city):
 
 
 class CityTest(unittest.TestCase):
+    shops = True                                # False: they cannot be read, so the recorded clicks are repeated
+
+    def setUp(self):
+        self.addCleanup(setattr, CityRig, "reads_shops", CityRig.reads_shops)
+        CityRig.reads_shops = self.shops
+
     def goes_back(self, rig, seconds=120):
         s = rig.run(seconds, until=lambda s: s.mode == "flying")
+        self.assertIsNone(rig.game.went)
         self.assertEqual((s.mode, rig.game.map), ("flying", TRAINING), (s.text, list(rig.worker.log)[-6:], rig.game.log[-6:]))
         return s
 
@@ -182,7 +197,7 @@ class CityTest(unittest.TestCase):
         self.goes_back(self.push(rig))
         windows = [w for _, w, *_ in rig.game.log]
         self.assertEqual(windows[:3], ["bag", "bag", None])     # and the supply panel is not clicked, but Enter is pressed
-        self.assertEqual((windows[-3:], windows.count("bag")), ([None, "npc", "npc"], 2))
+        self.assertEqual((windows[-3:], windows.count("bag")), (["npc"] * 3 if self.shops else [None, "npc", "npc"], 2))
 
     def test_the_bag_does_not_open_at_first(self):
         for deaf in (1, 9):                                     # 9: not before the walk at all, then it works at the NPC
@@ -397,8 +412,11 @@ class CityTest(unittest.TestCase):
         rig.game.window_size = (1920, 1080)
         rig.worker._set(going_back=True)
         s = self.push(rig).run(30)
-        self.assertEqual((s.mode, s.good, rig.game.log), ("idle", False, []))
-        self.assertIn("another size", s.text)
+        if self.shops:                                          # the size only matters for recorded places
+            self.assertIsNone(s.good)
+        else:
+            self.assertEqual((s.mode, s.good, rig.game.log), ("idle", False, []))
+            self.assertIn("another size", s.text)
 
         rig = recorded()                                        # not switched on
         s = self.push(rig).run(30)
@@ -555,7 +573,73 @@ class CityTest(unittest.TestCase):
                         self.assertGreater(len(rig.game.drags), 0)
                     self.assertLessEqual(max(map(abs, rig.game.drags)), 240)
 
+    def test_it_walks_and_clicks_with_the_camera_above(self):
+        """Without shops to read, the camera goes back to the recorded view for the NPC."""
+        for gain in (0.57, -0.57, 0.1, 2.0):                    # whichever way and however fast the mouse tilts it
+            with self.subTest(gain):
+                rig = recorded()
+                rig.worker._set(going_back=True)
+                game, real, seen = rig.game, rig.game._click_world, []
+                game.tilt_gain = gain
+
+                def click(x, y):
+                    seen.append((rig.worker.status.text[:7], game.pitch))
+                    real(x, y)
+                game._click_world = click
+                self.goes_back(self.push(rig))
+                walking = [p for text, p in seen if text == "Walking"]
+                self.assertGreater(len(walking), 5)
+                self.assertGreater(min(walking), 73)
+                if self.shops:
+                    self.assertGreater(seen[-1][1], 73)
+                else:
+                    self.assertAlmostEqual(seen[-1][1], 34, delta=11)
+
+    def test_the_camera_does_not_tilt(self):
+        rig = recorded()
+        rig.worker._set(going_back=True)
+        rig.game.tilt_gain = 0
+        self.goes_back(self.push(rig))
+        self.assertEqual(len([w for _, w in rig.worker.log if "does not turn up and down" in w]), 1)
+        self.assertFalse([w for _, w in rig.worker.log if "miss" in w])
+
+    def test_nothing_can_be_clicked_from_above(self):
+        """For example under a roof: then it walks with the view it has on arrival."""
+        rig = recorded()
+        rig.worker._set(going_back=True)
+        game, real = rig.game, rig.game._click_world
+        game._click_world = lambda x, y: real(x, y) if game.pitch < 60 else None
+        self.goes_back(self.push(rig), 200)
+
+    def test_things_beside_the_way(self):
+        """Obstacles hide the ground from the side, not from above: fewer clicks do nothing than with the plain view."""
+        def dead_clicks():
+            count = 0
+            for seed in range(24):
+                r = random.Random(seed)
+                rig = recorded(arrivals=[r.choice([(851, 5249, -173), (800, 5200, 40), (1240, 5450, 170), (925, 5330, 0)])])
+                rig.worker._set(going_back=True)
+                rig.game.near, blocks = 0.3, []                 # the camera on arrival is close, as in the game
+                while len(blocks) < 25:
+                    x, z, radius = r.uniform(790, 1260), r.uniform(5190, 5560), r.uniform(3, 10)
+                    away = min(distance_to_segment((x, 0, z), (a[0], 0, a[1]), (b[0], 0, b[1]))[0] for a, b in zip(WAY, WAY[1:]))
+                    if floor(x, z) and radius + 5 < away < radius + 14 \
+                            and all(math.hypot(x - a[0], z - a[1]) > radius + 12 for a in rig.game.arrivals):
+                        blocks.append((x, z, radius, r.uniform(20, 45)))
+                rig.game.blocks = blocks
+                self.push(rig).run(15)
+                trace = rig.worker._job.trace
+                rig.run(200, until=lambda s: s.mode != "city" or rig.game.map == TRAINING)
+                count += sum(row[-3] > 0 for row in trace)
+            return count
+        above = dead_clicks()
+        with mock.patch.object(lookout, "STEEP", 34.0):
+            plain = dead_clicks()
+        self.assertLess(above * 1.3, plain, (above, plain))
+
     def test_the_camera_is_turned_to_the_npc(self):
+        if self.shops:
+            self.skipTest("the shop is clicked from any side")
         rig = recorded()
         rig.worker._set(going_back=True)
         self.push(rig)
@@ -647,6 +731,105 @@ class CityTest(unittest.TestCase):
                          ["left", "Esc", "I", "left", "left", "Esc", "left", "left", "left"])
         self.assertAlmostEqual(trip.npc[4][0], 0.14, delta=0.011)            # the double click stays one
         self.assertLess(flat(trip.way[-1], (1214, 374, 5624)), 3)
+
+
+class RecordedClicksTest(CityTest):
+    shops = False
+
+
+class WarpShopTest(unittest.TestCase):
+    """What only works when the game says what is under the cursor and what is in the list."""
+
+    def rig(self, **city):
+        rig = recorded(**city)
+        rig.worker._set(going_back=True)
+        rig.game.push_to_city()
+        return rig
+
+    def goes(self, rig, seconds=60):
+        s = rig.run(seconds, until=lambda s: s.mode == "flying")
+        self.assertEqual((s.mode, rig.game.went, rig.game.menus), ("flying", None, 0), (s.text, list(rig.worker.log)[-8:]))
+        return [text for _, text in rig.worker.log]
+
+    def stops(self, rig, text, seconds=200):
+        s = rig.run(seconds, until=lambda s: s.mode == "idle")
+        self.assertEqual((s.good, rig.game.went, rig.game.map), (False, None, CITY))
+        self.assertIn(text, s.text)
+
+    def test_other_window_sizes(self):
+        for size in ((1920, 1080), (1008, 1041), (800, 600)):
+            with self.subTest(size):
+                rig = self.rig()
+                rig.game.window_size = size
+                self.goes(rig)
+
+    def test_the_map_is_anywhere_in_the_list(self):
+        for at in (0, 7, 8, 20, 27):
+            for first in (0, 12, 20):
+                with self.subTest((at, first)):
+                    rig = self.rig()
+                    maps = [m for m in rig.game.maps_there if m[0] != TRAINING]
+                    maps.insert(at, (TRAINING, "Another name", 1))
+                    rig.game.maps_there, rig.game.first = maps, first
+                    log = self.goes(rig)
+                    self.assertFalse([t for t in log if "miss" in t or "again" in t])
+
+    def test_the_map_is_not_in_the_list(self):
+        rig = self.rig()
+        rig.game.maps_there = [m for m in rig.game.maps_there if m[0] != TRAINING]
+        self.stops(rig, f"does not go to map {TRAINING}")
+
+    def test_the_list_does_not_take_a_click(self):
+        """The double click comes only once the entry is shown as chosen."""
+        rig = self.rig()
+        rig.game.asleep = 2
+        self.goes(rig)
+        rig = self.rig()
+        rig.game.asleep = 10 ** 6
+        self.stops(rig, "Could not enter", 300)
+
+    def test_the_list_changes_before_the_double_click(self):
+        rig = self.rig()
+        real, done = rig.game.click, []
+
+        def click(x, y):
+            real(x, y)
+            if rig.game.window == "npc" and rig.game.chosen == 1 and not done:
+                done.append(rig.game.maps_there.insert(0, (5, "New", 1)))
+        rig.game.click = click
+        self.goes(rig)
+        self.assertEqual(len(done), 1)
+
+    def test_another_shop_beside_the_npc(self):
+        """Nearer to the end of the way, so it is tried first, and closed again."""
+        rig = self.rig()
+        rig.game.stalls = [(1200, 5630)]
+        self.assertTrue([t for t in self.goes(rig) if "is not the warp shop" in t])
+
+    def test_another_shop_opens_on_the_way(self):
+        rig = self.rig()
+        rig.run(60, until=lambda s: s.text.startswith("Walking"))
+        rig.run(1)
+        rig.game.window, rig.game.goal = "stall", None
+        self.assertTrue([t for t in self.goes(rig) if "opened on the way" in t])
+
+    def test_the_shop_cannot_be_pointed_at(self):
+        """The game never tells what is under the cursor: the recorded clicks still work."""
+        rig = self.rig()
+        rig.game.pointed = lambda: None
+        self.assertTrue([t for t in self.goes(rig, 200) if "recorded clicks" in t])
+        rig = self.rig()
+        rig.game.window_size = (1920, 1080)
+        rig.game.pointed = lambda: None
+        self.stops(rig, "another size")
+
+    def test_the_shops_cannot_be_read_any_more(self):
+        for text in ("Walking", "At the NPC"):
+            with self.subTest(text):
+                rig = self.rig()
+                rig.run(60, until=lambda s: s.text.startswith(text))
+                rig.game.shops_work = False
+                self.assertEqual(len([t for t in self.goes(rig, 200) if "recorded clicks" in t]), 1)
 
 
 REAL = """

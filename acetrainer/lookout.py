@@ -1,4 +1,5 @@
-"""Turns the game's own city camera with the mouse, as a player does: wheel to stand further back, right drag to turn.
+"""Turns the game's own city camera with the mouse, as a player does: wheel to stand further back, right drag to
+turn it and to look down from above.
 
 Nothing is written to the game. After every movement it looks at what the camera did, so it needs no fixed numbers for
 how far a notch or a pixel goes. If the camera does not follow, it leaves it alone and the trip goes on without.
@@ -11,8 +12,11 @@ WIDE = 100.0            # metres from the character that are enough; near the fu
 NOTCHES = 25            # of the wheel, at most
 EYES = 9.0              # the camera looks at this height of the character
 FACING = 30.0           # degrees beside the wanted direction that are good enough for walking
+STEEP, PLAIN = 80.0, 35.0       # degrees down for walking: from above, where little hides the ground, or as on arrival
+SLACK = 6.0             # degrees beside these that are good enough
 DRAGS = 6               # for one turn, at most
-FIRST, LONGEST = 40, 240        # pixels of the first drag, which shows how much a pixel turns, and of any
+FIRST, LONGEST, TALLEST = 40, 240, 150          # pixels: the first drag, which shows how much a pixel turns, and the
+#                                                 longest sideways and up or down
 
 
 def wrap(degrees):
@@ -23,11 +27,54 @@ def heading(dx, dz):
     return math.degrees(math.atan2(dx, dz))
 
 
+def down(view):
+    """Degrees by which the camera looks down."""
+    return math.degrees(math.asin(max(-1.0, min(1.0, -view.m[6]))))
+
+
+class _Drag:
+    """Turning the camera one way by dragging, with a look after each drag at what it did."""
+
+    def __init__(self, send, longest):
+        self.send, self.longest = send, longest         # send(pad, pixels)
+        self.gain, self.before, self.drags, self.first, self.stuck = None, None, 0, 1, False
+
+    def turn(self, off, angle, pad, enough):
+        """True when it is near enough, or cannot be turned any further."""
+        ended = False
+        if self.before:
+            was, pixels = self.before
+            turned, self.before = wrap(angle - was), None
+            if abs(turned) > 1:
+                self.gain = turned / pixels
+            elif self.gain:
+                ended = abs(self.gain * pixels) > 5     # the game does not let it turn further
+            elif self.first < 0:
+                self.stuck = True
+            else:
+                self.first = -1                         # perhaps it is at its end on that side
+        if self.stuck or ended or abs(off) <= enough or self.drags >= DRAGS:
+            self.drags = 0
+            return True
+        pixels = off / self.gain if self.gain else math.copysign(FIRST, off) * self.first
+        pixels = round(max(-self.longest, min(self.longest, pixels))) or 1
+        self.drags += 1
+        self.send(pad, pixels)
+        self.before = angle, pixels
+        return False
+
+
 class Lookout:
     def __init__(self, note):
         self.note, self.due = note, 0.0
         self.far, self.sign, self.notches, self.idle, self.wide = None, 1, 0, 0, False
-        self.gain, self.before, self.drags, self.stuck = None, None, 0, False
+        self.across = _Drag(lambda pad, pixels: pad.drag(pixels), LONGEST)
+        self.upright = _Drag(lambda pad, pixels: pad.drag(0, pixels), TALLEST)
+        self.wanted, self.ready = STEEP, False          # ready: it looks down as wanted for walking
+
+    @property
+    def stuck(self):
+        return self.across.stuck
 
     def step_back(self, pos, view, pad, now):
         """Wheel out. True when it is far enough, or gets no further."""
@@ -58,23 +105,31 @@ class Lookout:
 
         True when it is near enough or cannot be turned.
         """
+        return self._drag(self.across, "sideways", off, heading(view.m[2], view.m[10]), pad, now, enough)
+
+    def tilt(self, off, view, pad, now, enough=SLACK):
+        """The same, by this many degrees further down."""
+        self.ready = False
+        return self._drag(self.upright, "up and down", off, down(view), pad, now, enough)
+
+    def _drag(self, way, name, off, angle, pad, now, enough):
         if now < self.due:
             return False
-        ahead = heading(view.m[2], view.m[10])
-        if self.before:
-            was, pixels = self.before
-            turned, self.before = wrap(ahead - was), None
-            if abs(turned) > 1:
-                self.gain = turned / pixels
-            elif self.gain is None:
-                self.stuck = True
-                self.note("the camera does not turn with the mouse")
-        if self.stuck or abs(off) <= enough or self.drags >= DRAGS:
-            self.drags = 0
+        known = way.stuck
+        if way.turn(off, angle, pad, enough):
+            if way.stuck and not known:
+                self.note(f"the camera does not turn {name} with the mouse")
             return True
-        pixels = off / self.gain if self.gain else math.copysign(FIRST, off)
-        pixels = round(max(-LONGEST, min(LONGEST, pixels))) or 1
-        self.drags += 1
-        pad.drag(pixels)
-        self.before, self.due = (ahead, pixels), now + 0.6
+        self.due = now + 0.6
         return False
+
+    def rise(self, view, pad, now):
+        """Look down on the character for walking. True when it does, or cannot."""
+        if not self.ready and self.tilt(self.wanted - down(view), view, pad, now):
+            self.ready = True
+            self.note(f"the camera looks down by {down(view):.0f} degrees")
+        return self.ready
+
+    def other(self):
+        """Walking did not work with this view, so use the other one: from above, or as on arrival."""
+        self.wanted, self.ready = PLAIN if self.wanted == STEEP else STEEP, False

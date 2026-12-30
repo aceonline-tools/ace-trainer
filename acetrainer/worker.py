@@ -14,6 +14,7 @@ from acetrainer.flight import Flight, Stopped
 from acetrainer.game import AntiCheatActive, Camera, GameError
 from acetrainer.respawn import SAME_SPOT, Respawn, is_dead, pick_route
 from acetrainer.route import Recorder, RouteError
+from acetrainer.shop import Shops
 from acetrainer.streets import CITIES
 from acetrainer.threats import Threats
 from acetrainer.trip import CityTrip, TripRecorder
@@ -62,13 +63,14 @@ class Worker:
     make_watcher(pad) -> something that notes the player's clicks; make_camera(memory) -> the game's camera.
     make_threats(memory, address of the ship) -> what reads the missiles aimed at it.
     make_eye(memory) -> the camera again, for marks(), but found at once or not at all.
-    make_bag(memory, address of the ship) -> what reads the bag.
+    make_bag(memory, address of the ship) -> what reads the bag. make_shops(memory) -> what reads the city's shops.
     make_zoom(pid) -> what changes the camera view. Only made once the player wants that.
     """
 
     def __init__(self, connect, make_pad, hotkeys, make_watcher=None, make_camera=Camera, now=time.monotonic,
                  sleep=time.sleep, make_threats=Threats, make_eye=lambda mem: Camera(mem, quick=True),
-                 make_zoom=lambda pid: Zoom(pid).open(), make_bag=Bag):
+                 make_zoom=lambda pid: Zoom(pid).open(), make_bag=Bag, make_shops=Shops):
+        self._make_shops = make_shops
         self._make_bag, self._bag, self._bag_at, self._worn = make_bag, None, 0.0, False
         self._make_zoom, self._zoom, self._look, self._normal = make_zoom, None, NORMAL, False
         self._seen_at = 0.0                 # when the ship was last read
@@ -356,7 +358,12 @@ class Worker:
             self._note(problem)
             return self._set(text=problem, good=False)
         self._pad.beep()
-        self._job = CityTrip(trips, self._route.map, self._bag, self._now(), self._note)
+        try:
+            shops = self._make_shops(self._mem)
+        except GameError as e:
+            shops = None
+            self._note(f"shops: {e} The recorded clicks are used instead")
+        self._job = CityTrip(trips, self._route.map, self._bag, self._now(), self._note, shops)
         self._set(mode="city", good=None)
 
     def _city(self, state):

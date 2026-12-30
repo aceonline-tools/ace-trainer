@@ -1,0 +1,426 @@
+{
+ "about": "SkyClient DX11, 64-bit. Data addresses and offsets measured on the running game by reading only, 2026-12-28 to 2026-12-30. No byte patterns. A game update can move the slots; the class names normally stay, so check the class of an object before using it.",
+ "client": {
+  "process": "SkyClient.exe",
+  "exe_base": 5368709120,
+  "exe_size": 29569024,
+  "timestamp": 1798389135,
+  "note": "timestamp is TimeDateStamp in the exe header; another value means another version, so check the slots again"
+ },
+ "how_to_read": "address of an object = 8-byte pointer stored at exe_base + exe_offset. All field offsets below are decimal bytes from the start of that object.",
+ "slots": {
+  "ship": {
+   "class": "CShuttleChild",
+   "exe_offset": 16935488,
+   "exe_offset_hex": "0x1026a40",
+   "address": 5385644608,
+   "note": "the player's own ship; also follows the character in a city"
+  },
+  "camera": {
+   "class": "CCamera",
+   "exe_offset": 16935176,
+   "exe_offset_hex": "0x1026908",
+   "address": 5385644296
+  },
+  "scene": {
+   "class": "CSceneData",
+   "exe_offset": 16935160,
+   "exe_offset_hex": "0x10268f8",
+   "address": 5385644280
+  },
+  "character": {
+   "class": "CCharacterChild",
+   "exe_offset": 16935368,
+   "exe_offset_hex": "0x10269c8",
+   "address": 5385644488,
+   "note": "the walking character in a city"
+  },
+  "database": {
+   "class": "CAtumDatabase",
+   "exe_offset": 16935360,
+   "exe_offset_hex": "0x10269c0",
+   "address": 5385644480
+  },
+  "application": {
+   "class": "CAtumApplication",
+   "exe_offset": 16935416,
+   "exe_offset_hex": "0x10269f8",
+   "address": 5385644536,
+   "note": "the value used as game_main in the Prominence pack"
+  },
+  "game_main": {
+   "class": "CINFGameMain",
+   "exe_offset": 16935424,
+   "exe_offset_hex": "0x1026a00",
+   "address": 5385644544,
+   "note": "the game's window manager"
+  },
+  "field_socket": {
+   "class": "CFieldSocketManager",
+   "exe_offset": 16935448,
+   "exe_offset_hex": "0x1026a18",
+   "address": 5385644568
+  }
+ },
+ "fields": {
+  "CShuttleChild": {
+   "position": {
+    "offset": 48,
+    "type": "float[3]"
+   },
+   "next_position": {
+    "offset": 60,
+    "type": "float[3]"
+   },
+   "up": {
+    "offset": 72,
+    "type": "float[3]"
+   },
+   "direction": {
+    "offset": 84,
+    "type": "float[3]"
+   },
+   "state": {
+    "offset": 216,
+    "type": "u32",
+    "note": "0 flying, 3 dead, 5 on the ground (city)"
+   },
+   "store": {
+    "offset": 2824,
+    "type": "pointer CStoreData"
+   },
+   "character_id": {
+    "offset": 3256,
+    "type": "u32"
+   },
+   "hp_max": {
+    "offset": 3400,
+    "type": "i32"
+   },
+   "hp": {
+    "offset": 3404,
+    "type": "float"
+   },
+   "shield_max": {
+    "offset": 3408,
+    "type": "i32"
+   },
+   "shield": {
+    "offset": 3412,
+    "type": "float"
+   },
+   "sp_max": {
+    "offset": 3416,
+    "type": "i16"
+   },
+   "sp": {
+    "offset": 3418,
+    "type": "i16"
+   },
+   "fuel_max": {
+    "offset": 3420,
+    "type": "i16"
+   },
+   "fuel": {
+    "offset": 3424,
+    "type": "float"
+   },
+   "map_number": {
+    "offset": 3428,
+    "type": "u16"
+   }
+  },
+  "CCamera": {
+   "view_matrix": {
+    "offset": 80,
+    "type": "float[16]"
+   },
+   "fov": {
+    "offset": 208,
+    "type": "float",
+    "note": "radians"
+   },
+   "aspect": {
+    "offset": 212,
+    "type": "float"
+   },
+   "projection_scale_x": {
+    "offset": 224,
+    "type": "float"
+   },
+   "projection_scale_y": {
+    "offset": 244,
+    "type": "float"
+   },
+   "projection_last": {
+    "offset": 284,
+    "type": "float"
+   }
+  },
+  "CStoreData": {
+   "items_a": {
+    "offset": 56,
+    "type": "std::map of pointers CItemInfo"
+   },
+   "items_b": {
+    "offset": 72,
+    "type": "std::map of pointers CItemInfo",
+    "note": "mostly the same items; read both, unique_id tells them apart"
+   }
+  },
+  "CItemInfo": {
+   "unique_id": {
+    "offset": 16,
+    "type": "u64"
+   },
+   "item_number": {
+    "offset": 24,
+    "type": "u32"
+   },
+   "item_record": {
+    "offset": 32,
+    "type": "pointer",
+    "note": "the name is in its first 256 bytes, encoding cp1258"
+   },
+   "worn": {
+    "offset": 57,
+    "type": "u8"
+   },
+   "count": {
+    "offset": 64,
+    "type": "i32"
+   },
+   "cell": {
+    "offset": 72,
+    "type": "i32",
+    "note": "first cell of the bag is 100, 10 in a row"
+   }
+  },
+  "CINFInvenItem": {
+   "shown": {
+    "offset": 88,
+    "type": "i32"
+   },
+   "x": {
+    "offset": 92,
+    "type": "i32"
+   },
+   "y": {
+    "offset": 96,
+    "type": "i32"
+   }
+  },
+  "CINFArenaScrollBar": {
+   "corner": {
+    "offset": 104,
+    "type": "float[2]"
+   },
+   "rows_in_view": {
+    "offset": 128,
+    "type": "i32"
+   },
+   "rows_scrolled": {
+    "offset": 140,
+    "type": "i32"
+   }
+  },
+  "CSceneData": {
+   "event_objects": {
+    "offset": 896,
+    "type": "std::vector of pointers CObjectChild"
+   },
+   "event_objects_again": {
+    "offset": 1272,
+    "type": "std::vector of pointers CObjectChild"
+   }
+  },
+  "CObjectChild": {
+   "mesh": {
+    "offset": 48,
+    "type": "pointer"
+   },
+   "position": {
+    "offset": 80,
+    "type": "float[3]"
+   },
+   "object_code": {
+    "offset": 400,
+    "type": "i32"
+   },
+   "is_event": {
+    "offset": 448,
+    "type": "u8"
+   },
+   "event_type": {
+    "offset": 449,
+    "type": "u8",
+    "note": "9 = opens a shop"
+   },
+   "building_number": {
+    "offset": 452,
+    "type": "u16",
+    "note": "9008 = warp shop in city 1051"
+   }
+  },
+  "CCharacterChild": {
+   "object_under_cursor": {
+    "offset": 2176,
+    "type": "pointer CObjectChild",
+    "note": "0 on the floor; renewed only when the mouse moves"
+   }
+  },
+  "CINFGameMain": {
+   "interface": {
+    "offset": 32,
+    "type": "pointer CINFInterface"
+   }
+  },
+  "CINFInterface": {
+   "city_base": {
+    "offset": 344,
+    "type": "pointer CINFCityBase"
+   }
+  },
+  "CINFCityBase": {
+   "shop_windows": {
+    "offset": 64,
+    "type": "std::map of pointers, key u8 = shop kind",
+    "note": "5 = CINFCityWarp; made when first opened"
+   },
+   "open_building": {
+    "offset": 248,
+    "type": "pointer to building record",
+    "note": "0 when no shop is open"
+   },
+   "open_building_number": {
+    "offset": 256,
+    "type": "i32",
+    "note": "-1 when no shop is open"
+   }
+  },
+  "building_record": {
+   "number": {
+    "offset": 0,
+    "type": "u32"
+   },
+   "name": {
+    "offset": 4,
+    "type": "char[40]",
+    "note": "cp1258"
+   },
+   "kind": {
+    "offset": 44,
+    "type": "u8",
+    "note": "5 = warp shop"
+   },
+   "map_number": {
+    "offset": 46,
+    "type": "u16"
+   },
+   "greeting": {
+    "offset": 48,
+    "type": "char[]",
+    "note": "cp1258"
+   }
+  },
+  "CINFCityWarp": {
+   "scroll_bar": {
+    "offset": 184,
+    "type": "pointer CINFScrollBar"
+   },
+   "maps": {
+    "offset": 432,
+    "type": "std::vector of pointers to warp entries"
+   }
+  },
+  "warp_entry": {
+   "map_number": {
+    "offset": 0,
+    "type": "u16",
+    "note": "9011 = Cho Phép Auto"
+   },
+   "target_index": {
+    "offset": 4,
+    "type": "i32"
+   },
+   "name": {
+    "offset": 8,
+    "type": "char[40]",
+    "note": "cp1258"
+   },
+   "fee": {
+    "offset": 48,
+    "type": "i32",
+    "note": "before the discount the shop shows"
+   }
+  },
+  "CINFScrollBar": {
+   "list_rectangle": {
+    "offset": 96,
+    "type": "i32[4]",
+    "note": "left, top, right, bottom in pixels of the game window"
+   },
+   "rows_in_view": {
+    "offset": 124,
+    "type": "i32"
+   },
+   "first_row_in_view": {
+    "offset": 136,
+    "type": "i32"
+   },
+   "chosen_row": {
+    "offset": 160,
+    "type": "i32",
+    "note": "-1 = none"
+   }
+  },
+  "std::map": {
+   "head": {
+    "offset": 0,
+    "type": "pointer"
+   },
+   "size": {
+    "offset": 8,
+    "type": "u64"
+   },
+   "in_a_node": "left +0, parent +8, right +16, is_head u8 +25, key +32, value +40; the root is the parent of the head"
+  },
+  "std::vector": {
+   "begin": {
+    "offset": 0,
+    "type": "pointer"
+   },
+   "end": {
+    "offset": 8,
+    "type": "pointer"
+   }
+  },
+  "CWeapon": {
+   "next": {
+    "offset": 16,
+    "type": "pointer"
+   },
+   "child": {
+    "offset": 24,
+    "type": "pointer"
+   },
+   "attacker": {
+    "offset": 48,
+    "type": "pointer"
+   },
+   "target": {
+    "offset": 56,
+    "type": "pointer"
+   },
+   "position": {
+    "offset": 64,
+    "type": "float[3]"
+   },
+   "direction": {
+    "offset": 112,
+    "type": "float[3]"
+   },
+   "note": "every shot in the air is in a list below one plain CWeapon, whose pointer is in the first 2048 bytes of CSceneData; missiles are CWeaponMissileData and CWeaponRocketData"
+  }
+ }
+}

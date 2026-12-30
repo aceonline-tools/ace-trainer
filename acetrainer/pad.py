@@ -96,9 +96,9 @@ class Pad:
         """Turn the mouse wheel where the cursor is. Above 0 is up, away from the player."""
         self._button(0x0800, notches * 120)
 
-    def drag(self, pixels):
-        """Move the mouse sideways from the middle of the window with the right button down. Above 0 is to the right."""
-        width = (self.size() or (0, 0))[0]
+    def drag(self, pixels, down=0):
+        """Move the mouse from the middle of the window with the right button down, to the right and down by so much."""
+        width, height = self.size() or (0, 0)
         if not width:
             raise GameError("The game window is not in front any more.")
         self.cursor(0, 0)
@@ -106,9 +106,9 @@ class Pad:
         self._button(0x0008)
         try:
             time.sleep(0.04)
-            steps = max(1, math.ceil(abs(pixels) / 20))         # the game may cut off one long movement
+            steps = max(1, math.ceil(max(abs(pixels), abs(down)) / 20))         # the game may cut off one long movement
             for i in range(1, steps + 1):
-                self.cursor(2 * pixels * i / steps / width, 0)
+                self.cursor(2 * pixels * i / steps / width, 2 * down * i / steps / height)
                 time.sleep(0.025)
         finally:
             self._button(0x0010)

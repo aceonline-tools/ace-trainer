@@ -76,6 +76,17 @@ units away and came back. Now it gives the shop 2 seconds, and if the map has no
 and the map again from the same place, twice, before it walks away. Copy report now says where the NPC was clicked. If it
 stays unreliable, the next step is to read the shop window (`CINFCityWarp`) from memory, like the bag.
 
+**Changed in 0.9.6 (asked for by the user):** the app walks with the camera above the character, looking down by about 80
+degrees, so that walls, railings and people hide less of the ground. It is a right drag up or down, as a player does it; no
+memory writes. In the 4.6 source the game allows it (`CCamera::RotationLocal3X`, `ANGLE_X_DOWN`) and keeps the tilt while
+walking (`SetCamMove`). Less of the way ahead is on the screen, so each click goes as far as can be seen. At the NPC the
+camera goes back to the recorded side and steepness, because the NPC is only known to be somewhere on the recorded line of
+sight. Where the character gets stuck, for example under a roof, the app changes to the normal view and back. If the shop
+opens so late that the double click makes the character walk, it now clicks again from there. Fake
+city with 45 obstacles, 60 trips, the same code with the normal view and from above: 337 and 173 clicks that did nothing,
+16 and 2 times blocked, 2 and 0 trips failed; 60 degrees is worse than 80. After a click without effect it now goes back
+onto the recorded line instead of trying the same direction again. Not run live yet.
+
 ## Recording a trip
 
 The player presses "Record city trip" on arrival, does the trip once by hand, and it ends by itself on the training
@@ -90,7 +101,8 @@ map.
 
 - A click that makes the character walk becomes part of the way. Every other click or key (I, Enter, Esc) becomes an
   action at that place, with its pause. No other key is looked at.
-- Clicks are saved as places in the game window. With another window size the app says so and does not start.
+- Clicks are saved as places in the game window. With another window size they are not repeated (since 0.9.7 only a
+  matter when the shop cannot be read).
 - The card may be in any cell (since 0.9).
 
 ## Stairs, walls and railings
@@ -113,11 +125,27 @@ The ao-4.6 server does not pick any point at random: it goes through a fixed lis
 (`FieldMapProject.cpp`, `GetRandomWarpTargetEventIndex`). The live server may differ, so the app writes down every
 arrival place it sees, for Copy report.
 
+## Changed in 0.9.7: the warp shop is read
+
+The recorded click on the NPC was a guess: she moves, and the camera stands differently each time. Now the app reads (measured live on
+2026-12-30, `acetrainer/shop.py`):
+
+- which objects of the city open a shop, and where they stand (a shop has several; the warp shop has three),
+- which object is under the cursor, so nothing is clicked before the game itself says it is the shop,
+- whether a shop is open, and whether it is the warp shop; another one is closed with Esc,
+- the list: map numbers, its place on the screen, scrolling, the chosen entry.
+
+The nearest shop to the end of the recorded way is tried first. The map is found by the number of the route's map. The
+double click comes only after a single click has made the entry the chosen one. If the map is not in the list the app stops;
+it never falls back to a blind click then. If the shop cannot be read or pointed at, the recorded clicks are used as before.
+
+Checked live without the last double click: 6 of 6 openings from five camera views, right entry chosen each time.
+
 ## Limits
 
 - It uses cards until none is left in the bag, then it stops.
 - It does not buy cards. The only thing it pays for is the supply panel, whose price it cannot read.
-- It cannot see windows or menus, except the bag. It knows only the map number and whether the character moved. If a click meant for the
+- It cannot see windows or menus, except the bag and, since 0.9.7, the shops. It knows only the map number and whether the character moved. If a click meant for the
   NPC makes the character walk, it missed. It then goes back 100 units and returns, so the camera stands as recorded,
   and tries another distance along the recorded line of sight.
 - When clicks do nothing, a window may be open; see "Changed in 0.9.3".

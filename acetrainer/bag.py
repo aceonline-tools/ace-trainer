@@ -79,6 +79,26 @@ def card_worn(items):
     return any((i.worn or i.cell < FIRST) and CARD in i.name.casefold() for i in items)
 
 
+def tree(mem, at):
+    """The values of a std::map of pointers."""
+    head, size = struct.unpack("<2Q", mem.read(at, 16))
+    if not _is_address(head) or not 0 < size < 5000:
+        return
+    seen, todo = {head}, [_pointer(mem, head + 8)]
+    while todo and len(seen) <= size:
+        node = todo.pop()
+        if node in seen or not _is_address(node):
+            continue
+        seen.add(node)
+        blob = mem.read(node, 48)
+        if blob[25]:                            # the end of a branch
+            continue
+        todo += struct.unpack_from("<Q8xQ", blob)
+        value = struct.unpack_from("<Q", blob, 40)[0]
+        if _is_address(value):
+            yield value
+
+
 class Bag:
     def __init__(self, mem, ship):
         self.mem, self._names = mem, {}
@@ -98,7 +118,7 @@ class Bag:
     def items(self):
         found = {}
         for at in MAPS:
-            for address in self._walk(self._store + at):
+            for address in tree(self.mem, self._store + at):
                 blob = self.mem.read(address, ITEM_SIZE)
                 if self._vtable is None and self._is(address, ITEM):
                     self._vtable = blob[:8]
@@ -111,25 +131,6 @@ class Bag:
         if not found:
             raise GameError("The bag cannot be read.")
         return list(found.values())
-
-    def _walk(self, at):
-        """The values of a std::map of pointers."""
-        head, size = struct.unpack("<2Q", self.mem.read(at, 16))
-        if not _is_address(head) or not 0 < size < 5000:
-            return
-        seen, todo = {head}, [_pointer(self.mem, head + 8)]
-        while todo and len(seen) <= size:
-            node = todo.pop()
-            if node in seen or not _is_address(node):
-                continue
-            seen.add(node)
-            blob = self.mem.read(node, 48)
-            if blob[25]:                        # the end of a branch
-                continue
-            todo += struct.unpack_from("<Q8xQ", blob)
-            value = struct.unpack_from("<Q", blob, 40)[0]
-            if _is_address(value):
-                yield value
 
     def _name(self, number, info):
         if number not in self._names and _is_address(info):

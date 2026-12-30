@@ -19,7 +19,7 @@ from acetrainer.overlay import PLACES, Labels, Overlay
 from acetrainer.route import Store
 from acetrainer.streets import CITIES, TripStore
 
-VERSION = "0.9.5"
+VERSION = "0.9.7"
 ACCENT = "#4f46e5"
 GOOD, WAIT, BAD, QUIET = "#16a34a", "#d97706", "#e11d48", "#808080"      # readable on light and dark
 LINGER = 100            # refreshes (10 s) a result stays above the game when nothing is going on

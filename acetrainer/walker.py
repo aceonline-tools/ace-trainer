@@ -12,7 +12,7 @@ STRAIGHT = 8.0          # the straight line to the clicked place stays this clos
 THERE = 5.0             # close enough to the end
 AGAIN = 0.35            # seconds between clicks at least
 STILL = 0.8             # seconds without moving after a click: the click did nothing
-SHARES = (1.0, 0.5, 0.25)       # how far ahead to click, after clicks that did nothing
+NEARER = 10.0, 0.0      # after clicks that did nothing: metres ahead on the way itself, as the straight line cut a corner
 # then other places: degrees to the side, metres away. The far ones help when a railing hides the near ground.
 OTHERS = ((40, 25), (-40, 25), (80, 25), (-80, 25), (0, 60), (60, 60), (-60, 60), (150, 40))
 STUCK = 20.0            # seconds without getting nearer to the end
@@ -20,6 +20,7 @@ LEFT, RIGHT, TOP, BOTTOM = 0.18, 0.85, 0.16, 0.70       # part of the window wit
 
 
 SHORTEST = 5.0          # never click nearer to the character than this
+NEAREST = 12.0          # nor than this, when the place itself is not on the screen
 # The game turns the character by the angle to the clicked place. On a turn straight back that can fail for good: the
 # character has no direction any more and is not drawn (seen live once). So it turns back in a small curve.
 BACKWARDS, CURVE, CURVED = -0.995, 8, 15.0      # cosine of the angle, degrees to the side, metres
@@ -36,7 +37,7 @@ class Walker:
         patience: clicks that may do nothing before it is Blocked.
         """
         self.close, self.short = close, False           # short: it ended that way
-        self.patience = patience or len(SHARES) + len(OTHERS)
+        self.patience = patience or 1 + len(NEARER) + len(OTHERS)
         self.side, self.lookout = side, lookout
         self.points, self.at, self.trace = points, 0, trace if trace is not None else []
         self.left = [0.0]
@@ -113,28 +114,44 @@ class Walker:
             best = p
         return best
 
+    def _on_way(self, pos, ahead):
+        """The first point of the way from here on that is this far ahead, and not too near to click."""
+        points = self.points[self.at:]
+        return next((p for p in points if flat(p, points[0]) >= ahead and flat(p, pos) >= SHORTEST), points[-1])
+
     def _click(self, state, target, view, pad, now):
-        pos = state.pos
+        pos, on_way = state.pos, self.misses <= len(NEARER)
+        if on_way and self.misses:
+            target = self._on_way(pos, NEARER[self.misses - 1])
         dx, dz = target[0] - pos[0], target[2] - pos[2]
         length = math.hypot(dx, dz) or 1.0
-        if self.misses < len(SHARES):
-            side, reach = 0, max(min(length, 12.0), length * SHARES[self.misses], SHORTEST)
+        if on_way:
+            side, reach = 0, max(length, SHORTEST)
             if (dx * state.dir[0] + dz * state.dir[2]) / length < BACKWARDS:
                 side, reach = CURVE * self.side, min(reach, CURVED)
         else:
-            side, reach = OTHERS[self.misses - len(SHARES)]
+            side, reach = OTHERS[self.misses - 1 - len(NEARER)]
         a = math.atan2(dx, dz) + math.radians(side)
         goal = (pos[0] + math.sin(a) * reach, pos[1] + (target[1] - pos[1]) * min(1.0, reach / length),
                 pos[2] + math.cos(a) * reach)
-        spot = view.project(goal)
-        if not (spot and LEFT <= spot[0] <= RIGHT and TOP <= spot[1] <= BOTTOM):
-            spot = self._towards(state, a, view)
-        self.clicked, self.clicked_at, self.clicked_from = target, now, pos
+        spot, going = view.project(goal), target
+        if on_way:
+            share = 0.9
+            while not self._free(spot) and share * reach >= NEAREST:        # as far that way as can be seen
+                going = tuple(p + (g - p) * share for p, g in zip(pos, goal))
+                spot, share = view.project(going), share - 0.1
+        if not self._free(spot):
+            spot, going = self._towards(state, a, view), target
+        self.clicked, self.clicked_at, self.clicked_from = going, now, pos
         self.clicks += 1
         self.trace.append((round(now, 1), *(round(v) for v in pos), *(round(v, 2) for v in state.dir[::2]),
                            round(target[0]), round(target[2]), round(self.left[self.at]), self.misses,
                            *(round(v, 3) for v in spot)))
         pad.click(*spot)
+
+    @staticmethod
+    def _free(spot):
+        return spot and LEFT <= spot[0] <= RIGHT and TOP <= spot[1] <= BOTTOM
 
     @staticmethod
     def _towards(state, angle, view):
@@ -144,7 +161,7 @@ class Walker:
             for j in range(10):
                 x, y = LEFT + (RIGHT - LEFT) * i / 11, TOP + (BOTTOM - TOP) * j / 9
                 p = view.on_ground(x, y, pos[1])
-                if p is None or not 12 <= flat(p, pos) <= FAR:
+                if p is None or not NEAREST <= flat(p, pos) <= FAR:
                     continue
                 along = (p[0] - pos[0]) * state.dir[0] + (p[2] - pos[2]) * state.dir[2]
                 if along / flat(p, pos) < BACKWARDS:
