@@ -7,7 +7,7 @@
 #[path = "../strings.rs"]
 mod strings;
 
-use acetrainer_core::{Command, Engine, Phase, Snapshot};
+use acetrainer_core::{Command, Engine, MainButton, Snapshot};
 use acetrainer_sim::SimEngine;
 use slint::platform::{PointerEventButton, WindowEvent};
 use slint::{ComponentHandle, LogicalPosition, SharedString};
@@ -16,6 +16,8 @@ use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
 slint::include_modules!();
+
+thread_local!(static BUTTON: Cell<MainButton> = const { Cell::new(MainButton::Start) });
 
 fn main() {
     let probe = std::env::args()
@@ -44,12 +46,13 @@ fn main() {
         })
     }));
     ui.on_action({
-        let (engine, weak) = (engine.clone(), ui.as_weak());
+        let engine = engine.clone();
         move || {
-            let running = weak
-                .upgrade()
-                .is_some_and(|ui| ui.get_state() != strings::phase(&Phase::Idle));
-            engine.send(if running { Command::Stop } else { Command::Start });
+            engine.send(if BUTTON.get() == MainButton::Start {
+                Command::Start
+            } else {
+                Command::Stop
+            });
         }
     });
     ui.on_stop({
@@ -60,10 +63,14 @@ fn main() {
 }
 
 fn show(ui: &Demo, snapshot: &Snapshot) {
-    let running = !matches!(snapshot.phase, Phase::Idle);
+    BUTTON.set(snapshot.main_button());
     ui.set_state(strings::phase(&snapshot.phase).into());
     ui.set_returns(strings::returns(snapshot.returns_used, snapshot.settings.returns).into());
-    ui.set_action_text(SharedString::from(if running { strings::STOP } else { strings::START }));
+    ui.set_action_text(SharedString::from(if snapshot.main_button() == MainButton::Start {
+        strings::START
+    } else {
+        strings::STOP
+    }));
 }
 
 /// Probe script, one step for each snapshot that arrives:

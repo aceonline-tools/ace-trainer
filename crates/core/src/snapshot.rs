@@ -47,11 +47,8 @@ impl<T: PartialEq> PartialEq for Shared<T> {
 #[derive(Clone, Debug, PartialEq)]
 pub struct Snapshot {
     pub link: Link,
-    /// Training is on: it flies back by itself after a death. The UI picks its main button from this and the
-    /// phase: recording a route or a trip shows "save" or "give up" (training does not matter then); otherwise
-    /// `training` or a phase other than `Idle` shows Stop and locks the settings, routes and ID; only
-    /// `!training` with `Idle` shows Start. It can be true while the phase is `Idle`, for example in a city
-    /// where no trip is recorded.
+    /// Training is on: it flies back by itself after a death. It can be true while the phase is `Idle`, for
+    /// example in a city where no trip is recorded. The UI picks its main button with [`Snapshot::main_button`].
     pub training: bool,
     pub phase: Phase,
     /// Where the ship is, if it can be read.
@@ -73,6 +70,29 @@ pub struct Snapshot {
     pub trips: Shared<TripInfo>,
     pub settings: Settings,
     pub log: Shared<LogLine>,
+}
+
+/// What the main button does now.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MainButton {
+    Start,
+    /// Also the state in which settings, routes and ID are locked.
+    Stop,
+    SaveRoute,
+    GiveUpTrip,
+}
+
+impl Snapshot {
+    /// Recording a route or a trip: save or give up, whatever `training` says. Otherwise Stop while training or
+    /// while something runs; `Idle`, `Arrived` and `Stopped` are not running (a finished run is idle with a text).
+    pub fn main_button(&self) -> MainButton {
+        match self.phase {
+            Phase::RecordingRoute { .. } => MainButton::SaveRoute,
+            Phase::RecordingTrip => MainButton::GiveUpTrip,
+            Phase::Idle | Phase::Arrived | Phase::Stopped { .. } if !self.training => MainButton::Start,
+            _ => MainButton::Stop,
+        }
+    }
 }
 
 impl Default for Snapshot {
@@ -285,6 +305,44 @@ impl Default for Settings {
             use_cards: true,
             overlay: Overlay::TopCentre,
             camera: Camera::default(),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn main_button_for_every_phase() {
+        use MainButton::*;
+        let phases = [
+            (Phase::Idle, Start, Stop),
+            (Phase::Arrived, Start, Stop),
+            (Phase::Stopped { error: "x".into() }, Start, Stop),
+            (Phase::WaitingForGame, Stop, Stop),
+            (Phase::Flying { progress: 0.5 }, Stop, Stop),
+            (Phase::Respawning, Stop, Stop),
+            (
+                Phase::CityTrip {
+                    step: CityStep::Walking,
+                    card: CardUse::Off,
+                },
+                Stop,
+                Stop,
+            ),
+            (Phase::RecordingRoute { points: 3, metres: 1.0 }, SaveRoute, SaveRoute),
+            (Phase::RecordingTrip, GiveUpTrip, GiveUpTrip),
+        ];
+        for (phase, off, on) in phases {
+            for (training, want) in [(false, off), (true, on)] {
+                let s = Snapshot {
+                    phase: phase.clone(),
+                    training,
+                    ..Snapshot::default()
+                };
+                assert_eq!(s.main_button(), want, "{phase:?}, training {training}");
+            }
         }
     }
 }
