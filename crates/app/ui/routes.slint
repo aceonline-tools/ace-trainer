@@ -100,7 +100,7 @@ component LegendItem inherits HorizontalLayout {
 component Legend inherits HorizontalLayout {
     in property <Labels> t;
     in property <bool> ship;
-    spacing: Theme.s4;
+    spacing: Theme.s3;
     alignment: start;
     LegendItem { text: root.t.start-point; kind: 0; }
     LegendItem { text: root.t.end-point; kind: 1; }
@@ -228,6 +228,7 @@ export component RoutesPage inherits Rectangle {
     public pure function read(id: string) -> string {
         id == "status" ? status-text.text :
         id == "hint" ? hint-text.text :
+        id == "locked" ? (root.v.locked ? "1" : "0") :
         id == "banner" ? r-banner :
         id == "name-error" ? r-name-error :
         id == "rename-error" ? r-rename-error :
@@ -250,7 +251,6 @@ export component RoutesPage inherits Rectangle {
 
     shell := PageShell {
         title: root.t.nav-routes;
-        note: root.v.locked ? root.t.locked : "";
         fill: true;
 
         if root.v.locked: Rectangle {
@@ -272,6 +272,7 @@ export component RoutesPage inherits Rectangle {
 
         // Record
         Card {
+            vertical-stretch: 0;
             min-width: rec-col.min-width;
             min-height: rec-col.min-height;
             rec-col := VerticalLayout {
@@ -334,6 +335,7 @@ export component RoutesPage inherits Rectangle {
         }
 
         if root.v.empty && !root.v.recording: Card {
+            vertical-stretch: 0;
             min-height: help.preferred-height + 2 * Theme.s4;
             help := Text {
                 x: Theme.s4;
@@ -344,6 +346,10 @@ export component RoutesPage inherits Rectangle {
                 font-size: Theme.fs-body;
                 wrap: word-wrap;
             }
+        }
+        // Takes the room that is left, so the cards above keep their size.
+        if root.v.empty && !root.v.recording: Rectangle {
+            vertical-stretch: 1;
         }
 
         if !root.v.empty || root.v.recording: GridLayout {

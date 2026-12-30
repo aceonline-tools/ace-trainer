@@ -163,6 +163,7 @@ export component SettingsPage inherits Rectangle {
         id == "max-scroll" ? shell.max-scroll / 1px :
         id == "id-error" ? r-id-error :
         id == "limit-error" ? r-limit-error :
+        id == "locked" ? (root.v.locked ? "1" : "0") :
         id == "banner" ? r-banner :
         id == "copy-button" ? copy-btn.text :
         id == "cards-on" ? (cards.checked ? "1" : "0") :
@@ -188,7 +189,6 @@ export component SettingsPage inherits Rectangle {
 
     shell := PageShell {
         title: root.t.nav-settings;
-        note: root.v.locked ? root.t.locked : "";
 
         if root.v.locked: Rectangle {
             background: Theme.tone-soft(Tone.warn);
@@ -232,19 +232,22 @@ export component SettingsPage inherits Rectangle {
             }
         }
         if root.v.setup && root.required-done: Card {
-            min-width: later-line.min-width + 2 * Theme.s4;
-            min-height: later-line.min-height + 2 * Theme.s3;
-            later-line := StepLine {
-                x: Theme.s4;
-                y: Theme.s3;
-                width: parent.width - 2 * Theme.s4;
-                s: root.steps[2];
-                n: 3;
-                next-text: root.t.setup-next;
-                enabled: root.active;
-                go => { root.go(2); }
-                init => { root.p-go[2] = self.mid; }
-                changed mid => { root.p-go[2] = self.mid; }
+            min-width: later-col.min-width;
+            min-height: later-col.min-height;
+            later-col := VerticalLayout {
+                padding-left: Theme.s4;
+                padding-right: Theme.s4;
+                padding-top: Theme.s3;
+                padding-bottom: Theme.s3;
+                StepLine {
+                    s: root.steps[2];
+                    n: 3;
+                    next-text: root.t.setup-next;
+                    enabled: root.active;
+                    go => { root.go(2); }
+                    init => { root.p-go[2] = self.mid; }
+                    changed mid => { root.p-go[2] = self.mid; }
+                }
             }
         }
 
@@ -254,7 +257,7 @@ export component SettingsPage inherits Rectangle {
             min-height: gen-col.min-height;
             gen-col := VerticalLayout {
                 padding: Theme.s4;
-                spacing: Theme.s3;
+                spacing: Theme.s4;
                 SettingRow {
                     label: root.t.character-id;
                     hint: root.t.character-id-hint;
@@ -394,7 +397,13 @@ export component SettingsPage inherits Rectangle {
                 Text { text: root.t.about; color: Theme.text; font-size: Theme.fs-body; font-weight: 700; }
                 Text { text: root.t.version; color: Theme.text; font-size: Theme.fs-body; }
                 Text { text: root.t.about-line; color: Theme.text-dim; font-size: Theme.fs-caption; wrap: word-wrap; }
-                AboutSlint { }
+                HorizontalLayout {
+                    alignment: start;
+                    AboutSlint {
+                        width: 160px;
+                        height: 70px;
+                    }
+                }
             }
         }
     }

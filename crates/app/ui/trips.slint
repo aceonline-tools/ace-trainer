@@ -36,6 +36,7 @@ export component TripsPage inherits Rectangle {
     }
     public pure function read(id: string, i: int) -> string {
         id == "overflow" ? root.overflow :
+        id == "locked" ? (root.v.locked ? "1" : "0") :
         id == "banner" ? r-banner :
         id == "hint" ? hint-text.text :
         id == "purpose" ? purpose.text :
@@ -54,7 +55,6 @@ export component TripsPage inherits Rectangle {
 
     shell := PageShell {
         title: root.t.nav-trips;
-        note: root.v.locked ? root.t.locked : "";
 
         if root.v.locked: Rectangle {
             background: Theme.tone-soft(Tone.warn);
@@ -161,7 +161,8 @@ export component TripsPage inherits Rectangle {
                         }
                     }
                 }
-                if root.confirming == i: VerticalLayout {
+                // The question goes away when there is nothing to forget any more, or a trip is being recorded.
+                if root.confirming == i && r.has && !root.v.recording: VerticalLayout {
                     spacing: Theme.s2;
                     Text {
                         text: r.ask;
