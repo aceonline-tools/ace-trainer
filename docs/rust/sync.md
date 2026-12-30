@@ -42,7 +42,9 @@ All commands run in this worktree, with a clean `git status` (commit or set asid
 
 3. **Dry run** (changes nothing, prints conflicts if any):
 
-       git merge-tree --write-tree HEAD origin/main >/dev/null && echo clean
+       git merge-tree --write-tree HEAD origin/main && echo clean
+
+   It prints the merged tree id, or the conflicted files and the reason, then `clean` only if there is none.
 
 4. **Merge**:
 
@@ -53,8 +55,16 @@ All commands run in this worktree, with a clean `git status` (commit or set asid
        git diff --name-status origin/main -- acetrainer tests spike run.py requirements.txt
        git diff --name-status origin/main -- docs ':!docs/rust'
 
-   A line here means this branch changed a Python file or a main doc. Undo that line with
-   `git checkout origin/main -- <path>` and commit.
+   A line here means this branch changed a Python file or a main doc. Make those folders equal to main's again
+   (this also removes a file main does not have and brings back one it deleted, or the old side of a rename;
+   a plain `git checkout origin/main -- <path>` cannot, it fails on a path main lacks):
+
+       git rm -rq --ignore-unmatch -- acetrainer tests spike run.py requirements.txt
+       git checkout origin/main -- acetrainer tests spike run.py requirements.txt
+       git commit -m "Python files equal main's again"
+
+   If main no longer has a whole folder, leave it out of the `checkout` line. For docs use the same two commands
+   with the paths from the second diff. Run the two diffs again: they must print nothing.
    (`README.md` may differ in a way that is main's own, take it as main has it.)
 
 6. **Check the Rust side still builds**: `scripts/check.sh` and `scripts/windows.sh`. A merge does not touch
@@ -76,8 +86,8 @@ It should not happen in Python files. What this branch changes: `crates/`, `scri
 `Cargo.*`, `rust-toolchain.toml`, `rustfmt.toml`, `.gitignore`. A conflict is possible only if `main` touches one of
 these (for example `.gitignore`, or a `CLAUDE.md` of its own).
 
-- Python file in conflict: this branch changed it by mistake. Take main's: `git checkout origin/main -- <path>`,
-  `git add <path>`, finish the merge, and find out how the branch changed it (`git log --oneline -- <path>`).
+- Python file in conflict: this branch changed it by mistake. Take main's with the two commands of step 5 (`git rm` then `git checkout`, so a deletion or
+  a rename also comes over), finish the merge, and find out how the branch changed it (`git log --oneline -- <path>`).
 - `.gitignore` or similar: keep both sides' lines.
 - `CLAUDE.md` from main: keep this branch's file; put anything useful from main's under a heading at the end.
 - Unsure: `git merge --abort` (safe, nothing is lost) and ask the owner.
