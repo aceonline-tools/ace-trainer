@@ -91,7 +91,7 @@ component SettingRow inherits HorizontalLayout {
         alignment: center;
         spacing: 2px;
         Text { text: root.label; color: Theme.text; font-size: Theme.fs-body; font-weight: 600; wrap: word-wrap; }
-        Text { text: root.hint; color: Theme.text-dim; font-size: Theme.fs-caption; wrap: word-wrap; }
+        if root.hint != "": Text { text: root.hint; color: Theme.text-dim; font-size: Theme.fs-caption; wrap: word-wrap; }
     }
     VerticalLayout {
         alignment: center;
@@ -115,11 +115,13 @@ export component SettingsPage inherits Rectangle {
     callback set-limit(string);
     callback set-cards(bool);
     callback set-overlay(int);
+    /// The page is left: the keyboard goes back to the window, so a hidden field does not take the game's keys.
+    callback refocus();
+    changed active => { if (!root.active) { root.refocus(); } }
     callback copy-report();
     pure callback check-id(string) -> string;
     pure callback check-limit(string) -> string;
     out property <bool> scrolls: shell.scrolls;
-    out property <bool> typing: typing-now;
     property <bool> typing-now;
     // Places and words, for the tour.
     property <Pt> p-id;
@@ -161,10 +163,13 @@ export component SettingsPage inherits Rectangle {
         id == "overflow" ? root.overflow :
         id == "scroll" ? shell.scroll-y / 1px :
         id == "max-scroll" ? shell.max-scroll / 1px :
+        id == "go-0" ? (root.steps.length > 0 && root.steps[0].go != "" ? "1" : "0") :
+        id == "go-1" ? (root.steps.length > 1 && root.steps[1].go != "" ? "1" : "0") :
+        id == "go-2" ? (root.steps.length > 2 && root.steps[2].go != "" ? "1" : "0") :
         id == "id-error" ? r-id-error :
         id == "limit-error" ? r-limit-error :
         id == "locked" ? (root.v.locked ? "1" : "0") :
-        id == "banner" ? r-banner :
+        id == "banner" ? (root.v.locked ? r-banner : "") :
         id == "copy-button" ? copy-btn.text :
         id == "cards-on" ? (cards.checked ? "1" : "0") :
         id == "cards-enabled" ? (cards.enabled ? "1" : "0") :

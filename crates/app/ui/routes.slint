@@ -88,7 +88,7 @@ component LegendItem inherits HorizontalLayout {
         width: 10px;
         y: (parent.height - self.height) / 2;
         height: 10px;
-        border-radius: root.kind == 2 ? 2px : 5px;
+        border-radius: root.kind == 1 ? 2px : 5px;
         border-width: root.kind == 0 ? 2px : 0px;
         border-color: Theme.good;
         background: root.kind == 1 ? Theme.text : root.kind == 2 ? Theme.warn : transparent;
@@ -178,7 +178,6 @@ export component RoutesPage inherits Rectangle {
     pure callback check-name(string, bool) -> string;
     /// What is typed in the name field (the F8 key saves with it).
     out property <string> typed-name: name-text;
-    out property <bool> typing: typing-now;
     /// The page is taller than the window.
     out property <bool> scrolls: shell.scrolls;
     property <bool> renaming: false;
@@ -209,6 +208,7 @@ export component RoutesPage inherits Rectangle {
     property <bool> recording-now: v.recording;
     changed chosen-now => { root.renaming = false; root.confirming = false; }
     changed locked-now => { root.renaming = false; root.confirming = false; }
+    changed active => { if (!root.active) { root.refocus(); } }
     changed recording-now => { root.typing-now = false; root.refocus(); }
     changed renaming => { if (!root.renaming) { root.typing-now = false; root.refocus(); } }
 
@@ -229,7 +229,7 @@ export component RoutesPage inherits Rectangle {
         id == "status" ? status-text.text :
         id == "hint" ? hint-text.text :
         id == "locked" ? (root.v.locked ? "1" : "0") :
-        id == "banner" ? r-banner :
+        id == "banner" ? (root.v.locked ? r-banner : "") :
         id == "name-error" ? r-name-error :
         id == "rename-error" ? r-rename-error :
         id == "ask" ? r-ask :
@@ -294,7 +294,7 @@ export component RoutesPage inherits Rectangle {
                         }
                         hint-text := Text {
                             text: root.v.record-hint;
-                            color: root.v.record-enabled || root.v.recording ? Theme.text-dim : Theme.warn;
+                            color: root.v.record-enabled || root.v.recording || root.v.locked ? Theme.text-dim : Theme.warn;
                             font-size: Theme.fs-caption;
                             wrap: word-wrap;
                         }
@@ -361,7 +361,8 @@ export component RoutesPage inherits Rectangle {
                 col: 0;
                 horizontal-stretch: 1;
                 preferred-width: 0px;
-                min-width: max(180px, list-col.min-width);
+                // About half of the width when the cards are side by side, so ordinary names are not cut.
+                min-width: max(180px, list-col.min-width, root.wide ? (root.room - 2 * Theme.s5 - Theme.s3) / 2 : 0px);
                 min-height: list-col.min-height;
                 list-col := VerticalLayout {
                     padding: Theme.s2;

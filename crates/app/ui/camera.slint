@@ -13,9 +13,11 @@ export component CameraPage inherits Rectangle {
     callback release(int);
     callback commit(int, string);
     callback normal();
+    /// The page is left: the keyboard goes back to the window, so a hidden field does not take the game's keys.
+    callback refocus();
+    changed active => { if (!root.active) { root.refocus(); } }
     pure callback check(int, string) -> string;
     out property <bool> scrolls: shell.scrolls;
-    out property <bool> typing: typing-now;
     property <bool> typing-now;
     // Places and words of the rows, for the tour (each row reports itself).
     property <[Pt]> p-toggle: [{ x: -1px, y: -1px }, { x: -1px, y: -1px }, { x: -1px, y: -1px }];

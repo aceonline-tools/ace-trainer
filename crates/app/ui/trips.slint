@@ -37,7 +37,7 @@ export component TripsPage inherits Rectangle {
     public pure function read(id: string, i: int) -> string {
         id == "overflow" ? root.overflow :
         id == "locked" ? (root.v.locked ? "1" : "0") :
-        id == "banner" ? r-banner :
+        id == "banner" ? (root.v.locked ? r-banner : "") :
         id == "hint" ? hint-text.text :
         id == "purpose" ? purpose.text :
         id == "record-button" ? rec-btn.text :
@@ -93,7 +93,7 @@ export component TripsPage inherits Rectangle {
                     spacing: Theme.s1;
                     hint-text := Text {
                         text: root.v.record-hint;
-                        color: root.v.record-enabled || root.v.recording ? Theme.text : Theme.warn;
+                        color: root.v.record-enabled || root.v.recording || root.v.locked ? Theme.text : Theme.warn;
                         font-size: Theme.fs-body;
                         font-weight: root.v.recording ? 700 : 400;
                         wrap: word-wrap;

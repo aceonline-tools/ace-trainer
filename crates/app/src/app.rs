@@ -55,6 +55,13 @@ pub enum Target {
     At(i32, &'static str, i32),
 }
 
+/// Stands in for the engine while a new one is made.
+struct NoEngine;
+
+impl Engine for NoEngine {
+    fn send(&self, _: Command) {}
+}
+
 /// What was last put into the page that is shown, so only what differs is set again.
 #[derive(Default)]
 struct PageCache {
@@ -340,21 +347,55 @@ impl App {
         Some((row.time.to_string(), row.text.to_string()))
     }
 
-    /// Replaces the engine (the tour restarts it on the same or on another folder). Commands go to the new one.
-    pub fn set_engine(&self, engine: Rc<dyn Engine>) {
-        // `engine` is behind an `Rc` that is not shared with a cell, so the field is a `RefCell`.
-        *self.0.engine.borrow_mut() = engine;
-        *self.0.last.borrow_mut() = Snapshot::default();
+    /// Ends the app's state and starts it again on the engine that `start` makes (the tour's restart). The windows
+    /// are closed, the old engine is let go first (so its thread has ended and its files are written), and every
+    /// value starts again as in `install`. The counters are kept: the tour counts with them.
+    pub fn restart(&self, start: impl FnOnce() -> Rc<dyn Engine>) {
+        let inner = &self.0;
+        let main = inner.main.borrow_mut().take();
+        let mini = inner.mini.borrow_mut().take();
+        if let Some(w) = &main {
+            let _ = w.hide();
+        }
+        if let Some(w) = &mini {
+            let _ = w.hide();
+        }
+        drop((main, mini));
+        inner.cam_timer.stop();
+        inner.copied_timer.stop();
+        inner.copied.set(false);
+        inner.cam_pending.set(None);
+        inner.cam_sent_at.set(None);
+        inner.want.set([None; 3]);
+        inner.armed.set(None);
+        inner.page.set(0);
+        inner.trail.borrow_mut().clear();
+        *inner.last.borrow_mut() = Snapshot::default();
+        *inner.last_routes.borrow_mut() = Default::default();
+        inner.last_missiles.borrow_mut().clear();
+        inner.route_ids.borrow_mut().clear();
+        sync(&inner.routes, &[]);
+        sync(&inner.missiles, &[]);
+        sync(&inner.route_rows, &[]);
+        sync(&inner.trip_rows, &[]);
+        sync(&inner.cam_rows, &[]);
+        sync(&inner.step_rows, &[]);
+        sync(&inner.log_rows, &[]);
+        // The old engine goes first; the new one is made after that.
+        let placeholder: Rc<dyn Engine> = Rc::new(NoEngine);
+        drop(inner.engine.replace(placeholder));
+        *inner.engine.borrow_mut() = start();
+        self.open_main();
+    }
+
+    /// A slider is being followed: a number waits for its turn, or the timer for it runs.
+    pub fn camera_busy(&self) -> bool {
+        self.0.cam_pending.get().is_some() || self.0.cam_timer.running()
     }
 
     /// The page that shows is taller than the window (so it scrolls).
     pub fn page_scrolls(&self) -> bool {
         self.0.main.borrow().as_ref().is_some_and(|w| w.get_page_scrolls())
-    }
-
-    /// A text field has the keyboard.
-    pub fn typing(&self) -> bool {
-        self.0.main.borrow().as_ref().is_some_and(|w| w.get_typing())
     }
 
     /// Puts `text` on the clipboard, and reads the clipboard (the tour keeps and restores what the user had there).

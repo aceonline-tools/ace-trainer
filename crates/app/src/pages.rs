@@ -76,7 +76,8 @@ pub fn routes_view(snap: &Snapshot) -> RoutesView {
         record_enabled: recording || blocker.is_empty(),
         record_hint: if recording {
             s::ROUTE_NAME.to_owned()
-        } else if blocker.is_empty() {
+        } else if blocker.is_empty() || locked(snap) {
+            // A lock is said once, in the banner.
             s::RECORD_ROUTE_HINT.to_owned()
         } else {
             blocker
@@ -126,7 +127,7 @@ pub fn trips_view(snap: &Snapshot) -> TripsView {
         record_enabled: recording || blocker.is_empty(),
         record_hint: if recording {
             s::RECORDING_TRIP_NOW.to_owned()
-        } else if blocker.is_empty() {
+        } else if blocker.is_empty() || locked(snap) {
             s::RECORD_TRIP_HINT.to_owned()
         } else {
             blocker
@@ -561,6 +562,10 @@ mod tests {
         assert_eq!(record_blocker(&snap), s::BUSY_WHY);
         assert!(routes_view(&snap).locked && !routes_view(&snap).record_enabled);
         assert!(settings_view(&snap, false).locked && !settings_view(&snap, false).cards_enabled);
+        // The reason is said once (in the banner); the record cards keep their own hint.
+        assert_eq!(routes_view(&snap).why, s::BUSY_WHY);
+        assert_eq!(routes_view(&snap).record_hint, s::RECORD_ROUTE_HINT);
+        assert_eq!(trips_view(&snap).record_hint, s::RECORD_TRIP_HINT);
     }
 
     #[test]

@@ -30,8 +30,9 @@ fn change(c: &Ctx, f: impl FnOnce(&mut Snapshot)) -> Res {
     ok()
 }
 
-/// A flight is on, so the pages are locked. Made by changing the snapshot: asking the engine for a scene that it has
-/// shown last would send nothing.
+/// A flight is on, so the pages are locked. FOR LAYOUT PICTURES ONLY: it gives the app a snapshot the engine does not
+/// know (asking the engine for a scene that it has shown last would send nothing, see the A1 proof in flow.rs). What
+/// a real flight does to the pages is checked in flow.rs, where the state comes from the engine.
 fn flying(c: &Ctx) -> Res {
     change(c, |s| {
         s.training = true;

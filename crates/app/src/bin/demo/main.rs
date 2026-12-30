@@ -10,6 +10,7 @@ mod tour;
 use acetrainer_app::{App, DemoBar, sink};
 use acetrainer_sim::{Scene, SimEngine};
 use slint::{ComponentHandle, ModelRc, SharedString, VecModel};
+use std::cell::RefCell;
 use std::path::PathBuf;
 use std::process::ExitCode;
 use std::rc::Rc;
@@ -27,8 +28,8 @@ fn main() -> ExitCode {
         // The tour starts from the same files each time.
         let _ = std::fs::remove_dir_all(&data);
     }
-    let engine = Rc::new(SimEngine::start(data, sink()));
-    let app = App::install(engine.clone());
+    let engine: tour::Live = Rc::new(RefCell::new(Some(Rc::new(SimEngine::start(data.clone(), sink())))));
+    let app = App::install(engine.borrow().clone().expect("just made"));
 
     let bar = DemoBar::new().expect("cannot open the window");
     bar.set_heading("DEMO ONLY: jump to a simulated state".into());
@@ -40,7 +41,9 @@ fn main() -> ExitCode {
         let engine = engine.clone();
         let weak = bar.as_weak();
         move |name| {
-            if let (Some(scene), Some(bar)) = (Scene::from_name(&name), weak.upgrade()) {
+            if let (Some(scene), Some(bar), Some(engine)) =
+                (Scene::from_name(&name), weak.upgrade(), engine.borrow().as_ref())
+            {
                 engine.scene(scene, bar.get_hold());
             }
         }
@@ -49,8 +52,16 @@ fn main() -> ExitCode {
 
     // A tour that did not run to its end is a failure: it starts failed, and the tour clears it.
     let failed = Rc::new(std::cell::Cell::new(tour_folder.is_some()));
-    let _tour =
-        tour_folder.map(|folder| tour::start(app.clone(), engine.clone(), bar.clone_strong(), folder, failed.clone()));
+    let _tour = tour_folder.map(|folder| {
+        tour::start(
+            app.clone(),
+            engine.clone(),
+            bar.clone_strong(),
+            folder,
+            data,
+            failed.clone(),
+        )
+    });
     slint::run_event_loop_until_quit().expect("the event loop failed");
     if tour_folder_given {
         if app.closes() == 0 {

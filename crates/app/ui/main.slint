@@ -73,8 +73,6 @@ export component MainWindow inherits Window {
     out property <bool> text-cut: train.text-cut;
     out property <Shown> shown: train.shown;
     out property <Pt> min-size: { x: root.min-width, y: root.min-height };
-    /// What the name field or another text field of the page is being typed in (Home then moves the cursor).
-    out property <bool> typing: routes.typing || camera.typing || settings.typing;
     out property <string> typed-name: routes.typed-name;
     out property <bool> page-scrolls: page == 1 ? routes.scrolls : page == 2 ? trips.scrolls : page == 3 ? camera.scrolls : page == 4 ? settings.scrolls : train.scrolls;
     out property <bool> page-text-cut: page == 0 ? train.text-cut : page == 1 ? routes.text-cut : false;
@@ -198,6 +196,7 @@ export component MainWindow inherits Window {
                 release(i) => { root.cam-release(i); }
                 commit(i, s) => { root.cam-commit(i, s); }
                 normal => { root.cam-normal(); }
+                refocus => { keys.focus(); }
                 check(i, s) => { root.cam-check(i, s) }
             }
             settings := SettingsPage {
@@ -214,6 +213,7 @@ export component MainWindow inherits Window {
                 set-cards(on) => { root.set-cards(on); }
                 set-overlay(i) => { root.set-overlay(i); }
                 copy-report => { root.copy-report(); }
+                refocus => { keys.focus(); }
                 check-id(s) => { root.check-id(s) }
                 check-limit(s) => { root.check-limit(s) }
             }

@@ -5,6 +5,7 @@
 //! To add a step: push a `Step` in `steps()`. Find what to click with `Target` (the elements say where they are),
 //! never with numbers.
 
+mod flow;
 mod look;
 
 use acetrainer_app::{App, DemoBar, Target, strings as s, view};
@@ -29,21 +30,29 @@ const TOTAL: Duration = Duration::from_secs(420);
 const LONG_NAME: &str = "Đường bay rất dài từ bãi huấn luyện phía đông đến đảo cuối cùng";
 
 type Res = Result<(), String>;
+/// The engine that runs now. The tour can end it and start another (a restart), so it is behind a cell.
+pub type Live = Rc<RefCell<Option<Rc<SimEngine>>>>;
 
 struct Step {
     name: String,
     act: Box<dyn Fn(&Ctx) -> Res>,
     check: Box<dyn Fn(&Ctx) -> Res>,
     shot: Option<String>,
+    /// How long the check may be tried again.
+    limit: Duration,
     /// The action should end the whole app (a close request). The runner then waits for the loop to end, not for a check.
     ends_app: bool,
 }
 
 pub struct Ctx {
     app: App,
-    engine: Rc<SimEngine>,
+    engine: Live,
     bar: DemoBar,
     out: PathBuf,
+    /// The folder of the engine's files.
+    data: PathBuf,
+    /// What the clipboard held before the tour changed it (text only), put back at the end.
+    clip: RefCell<Option<String>>,
     /// A note one step leaves for the next.
     note: RefCell<String>,
 }
@@ -65,7 +74,16 @@ impl Ctx {
         self.app.with_window(|w| w.dispatch_event(event));
     }
 
+    /// Draws the window once, so what a page changed is laid out (elements that come and go, and where things are)
+    /// before the tour reads or clicks. The window is not redrawn by itself while nothing asks for it.
+    fn render(&self) {
+        self.app.with_window(|w| {
+            let _ = w.take_snapshot();
+        });
+    }
+
     fn click(&self, target: Target) -> Res {
+        self.render();
         let (x, y) = self.app.center(target).ok_or(format!("{target:?} is not on screen"))?;
         let position = LogicalPosition::new(x, y);
         self.event(WindowEvent::PointerMoved { position });
@@ -93,6 +111,7 @@ impl Ctx {
     }
 
     fn hover(&self, target: Target) -> Res {
+        self.render();
         let (x, y) = self.app.center(target).ok_or(format!("{target:?} is not on screen"))?;
         self.event(WindowEvent::PointerMoved {
             position: LogicalPosition::new(x, y),
@@ -128,8 +147,12 @@ impl Ctx {
         self.event(WindowEvent::KeyReleased { text });
     }
 
+    fn engine(&self) -> Rc<SimEngine> {
+        self.engine.borrow().clone().expect("an engine runs")
+    }
+
     fn scene(&self, scene: Scene) -> Res {
-        self.engine.scene(scene, true);
+        self.engine().scene(scene, true);
         ok()
     }
 
@@ -168,6 +191,7 @@ fn step(
         check: Box::new(check),
         shot: shot.map(Into::into),
         ends_app: false,
+        limit: LIMIT,
     }
 }
 
@@ -558,9 +582,10 @@ fn page_steps() -> Vec<Step> {
             c.scene(Scene::Flying)
         },
         |c| {
+            c.render();
             expect(
-                c.app.read(1, "hint", 0) == s::BUSY_WHY,
-                format!("no reason shown: {:?}", c.app.read(1, "hint", 0)),
+                c.app.read(1, "banner", 0) == s::BUSY_WHY && c.app.read(1, "hint", 0) != s::BUSY_WHY,
+                format!("reason not shown once: {:?}", c.app.read(1, "hint", 0)),
             )?;
             expect(
                 c.app.read(1, "record-enabled", 0) == "0" && c.app.read(1, "delete-enabled", 0) == "0",
@@ -664,8 +689,11 @@ fn page_steps() -> Vec<Step> {
         "trips page: locked while flying",
         |c| c.scene(Scene::Flying),
         |c| {
+            c.render();
             expect(
-                c.app.read(2, "hint", 0) == s::BUSY_WHY && c.app.read(2, "record-enabled", 0) == "0",
+                c.app.read(2, "banner", 0) == s::BUSY_WHY
+                    && c.app.read(2, "hint", 0) != s::BUSY_WHY
+                    && c.app.read(2, "record-enabled", 0) == "0",
                 "not locked",
             )
         },
@@ -1098,7 +1126,7 @@ fn steps() -> Vec<Step> {
         |c| {
             c.scene(Scene::Idle)?;
             let id = c.snap().routes.first().ok_or("no route")?.id.clone();
-            c.engine.send(Command::RenameRoute {
+            c.engine().send(Command::RenameRoute {
                 id,
                 name: LONG_NAME.into(),
             });
@@ -1121,7 +1149,7 @@ fn steps() -> Vec<Step> {
                 .iter()
                 .find(|r| r.name == LONG_NAME)
                 .map(|r| r.id.clone());
-            c.engine.send(Command::ChooseRoute(id));
+            c.engine().send(Command::ChooseRoute(id));
             ok()
         },
         |c| {
@@ -1201,6 +1229,7 @@ fn steps() -> Vec<Step> {
     ));
 
     v.extend(page_steps());
+    v.extend(flow::steps());
     v.extend(look::steps());
     v.push(step(
         "back to the train view and the normal size",
@@ -1258,7 +1287,7 @@ struct Runner {
 
 /// Starts the tour on a timer (the tour is the one place with a timer: it runs only for the tour). The returned timer
 /// must be kept alive.
-pub fn start(app: App, engine: Rc<SimEngine>, bar: DemoBar, out: PathBuf, failed: Rc<Cell<bool>>) -> Timer {
+pub fn start(app: App, engine: Live, bar: DemoBar, out: PathBuf, data: PathBuf, failed: Rc<Cell<bool>>) -> Timer {
     std::fs::create_dir_all(&out).expect("cannot create the folder for the pictures");
     // Old pictures would hide a step that no longer saves one.
     for entry in std::fs::read_dir(&out).expect("cannot read the folder").flatten() {
@@ -1274,6 +1303,8 @@ pub fn start(app: App, engine: Rc<SimEngine>, bar: DemoBar, out: PathBuf, failed
             engine,
             bar,
             out,
+            data,
+            clip: RefCell::default(),
             note: RefCell::default(),
         },
         steps: steps.into(),
@@ -1361,7 +1392,7 @@ fn tick(runner: &Rc<RefCell<Runner>>) {
     }
     match (step.check)(&r.ctx) {
         Ok(()) => r.held_at = Some(now),
-        Err(e) if now - started > LIMIT => fail(&mut r, number, &e),
+        Err(e) if now - started > step.limit => fail(&mut r, number, &e),
         Err(_) => {}
     }
 }
@@ -1381,6 +1412,8 @@ fn fail(r: &mut Runner, number: usize, why: &str) {
 }
 
 fn finish(r: &mut Runner, failed: bool) {
+    // Whatever a step did, the user's clipboard text is put back.
+    flow::restore_clipboard(&r.ctx);
     println!(
         "tour: {} steps, {} failed, {:.1} s",
         r.number,
