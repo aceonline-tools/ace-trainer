@@ -7,8 +7,9 @@ import math
 
 from acetrainer.game import GameError
 from acetrainer.bag import ACROSS, ALL, FIRST, Item, Window
-from acetrainer.shop import ACCESS, CARD_SHOP, POINTS, ROW, Good, Goods, Maps
+from acetrainer.shop import ACCESS, CART, CONFIRM, FEWER, HUB_NUMBER, MORE, POINTS, Hub, Maps, Offer
 from acetrainer.state import State
+from acetrainer.streets import SHIFT
 from acetrainer.trip import CODES
 from acetrainer.view import View
 from acetrainer.pad import on_popup
@@ -17,15 +18,12 @@ from tests.fake import FRAME, FakeGame
 TRAINING, CITY = 9011, 1051
 LOW, HIGH = 303.4, 373.7
 FLOORS = [(780, 960, 5190, 5262), (905, 945, 5262, 5412), (890, 1260, 5412, 5560), (1190, 1235, 5560, 5665)]
-# the way to the card shop: stairs, ground floor, upper floor and what is below it. The last two numbers: height at both ends
-UPSTAIRS = [(1395, 1430, 4680, 4890, HIGH, LOW), (780, 1430, 4880, 4920, LOW, LOW), (780, 960, 4920, 5190, LOW, LOW),
-            (1100, 1285, 4920, 5345, LOW, LOW), (1395, 1515, 4660, 4680, HIGH, HIGH), (1485, 1515, 4660, 5120, HIGH, HIGH),
-            (1290, 1515, 5090, 5240, HIGH, HIGH)]
-SELLER = (1294.0, 5223.0)
-SOLD = (601, 166, 910, 462)             # its list, and the middle of its tick, read live
-SOLD_TICK = 854, 534
-GOODS = (Good(7, 9961734, 1, ((7000681, 25),)), Good(8, 7043961, 1, ((7000681, 300),)), Good(9, ACCESS, 1, ((POINTS, 2),)),
-         *(Good(10 + i, 7027504 + i, 5, ((7000681, 1),)) for i in range(20)))
+# The window behind `Cửa Hàng`, as read live on 2026-12-31. Its own places, in pixels from the middle of the game window
+CARD_AT, SOLD = 318, 544                # index of the access card, and how many goods there are
+CARD_OFFER = Offer(CARD_AT, 1, ((POINTS, 2),))
+GROUPS = {0: range(103), 10: range(103, 221), 15: range(221, 314), 16: range(314, SOLD)}        # line on the left: what it shows
+HUB_BUTTONS = {CART: (374, 285), FEWER: (-66, 47), MORE: (34, 47), CONFIRM: (-38, 142), 14: (38, 142), 1: (392, -297)}
+KEYS = {0x1E: "a", 0x16: "u", 0x14: "t", 0x18: "o"}
 NPC = (1217.0, 5655.0)
 END = (1214.3, HIGH, 5627.0)
 TICK, SLOT, ENTRY = (0.4792, 0.5802), (0.38, 0.786), (0.4534, 0.476)     # places of the buttons
@@ -60,6 +58,7 @@ class FakeCity(FakeGame):
         self.floors, self.window_size, self.seen = FLOORS, WINDOW, []
         self.heading = self.yaw = 0.0
         self.goal, self.log, self.city = None, [], CITY
+        self.npc, self.high = NPC, HIGH
         self.near = self.zoom = 1.0             # the camera's distance on arrival, as a share of the recorded one
         self.wheel_way, self.drag_gain, self.drags = 1, 0.3, []         # degrees for a pixel
         self.pitch, self.tilt_gain, self.blocks = PITCH, 0.57, []        # blocks: (x, z, radius, height) in the way of clicks and feet
@@ -77,13 +76,14 @@ class FakeCity(FakeGame):
         self.wears = False                      # a used card stays, as worn, until the time runs out
         self.step, self.rows, self.corner, self.reads = 0, ALL, CORNER, True
         self.fill([121 + i for i in range(cards)])
-        self.goods_there, self.goods_first, self.picked, self.basket = GOODS, 0, -1, (0, 0)      # the card shop
-        self.asking, self.sent, self.arrives, self.deaf = False, 0, None, 0     # deaf: clicks in the shop that do nothing
+        self.card, self.picked, self.many, self.group, self.text = CARD_OFFER, -1, 1, 0, ""      # the window behind `Cửa Hàng`
+        self.typing = self.asking = False
+        self.sent, self.arrives, self.deaf = 0, None, 0         # deaf: clicks in the shop that do nothing
+        self.shut = 0                           # clicks on its button that do nothing
+        self.aside = 0                          # pixels by which it stands elsewhere than expected
         self.delay = 0.5                        # seconds until what was bought is in the bag. None: never
 
     def with_points(self, count):
-        """So many SP Points in the bag, and the way to the card shop."""
-        self.floors = FLOORS + UPSTAIRS
         self.items[112] = Item(112, POINTS, 112, False, "SP Point", count)
         return self
 
@@ -120,8 +120,7 @@ class FakeCity(FakeGame):
     def standing(self):
         if not self.shops_work:
             raise GameError("The shops cannot be read.")
-        seller = [(CARD_SHOP, (SELLER[0], HIGH, SELLER[1]))] if len(self.floors) > len(FLOORS) else []
-        return [(SHOP, (NPC[0], HIGH, NPC[1])), *seller, *((OTHER, (x, floor(x, z, self.floors), z)) for x, z in self.stalls)]
+        return [(SHOP, (self.npc[0], self.high, self.npc[1])), *((OTHER, (x, floor(x, z, self.floors), z)) for x, z in self.stalls)]
 
     def pointed(self):
         found = self._under(*((v + 1) / 2 for v in self.at))
@@ -130,46 +129,75 @@ class FakeCity(FakeGame):
     def open(self):
         if not self.shops_work:
             raise GameError("The shops cannot be read.")
-        return {"npc": (SHOP, True), "stall": (OTHER, False), "cards": (CARD_SHOP, False)}.get(self.window) if self.inside() else None
+        return {"npc": (SHOP, True), "stall": (OTHER, False), "hub": (HUB_NUMBER, False)}.get(self.window) if self.inside() else None
 
     def maps(self):
         return Maps(tuple(self.maps_there), LIST, 8, self.first, self.chosen) if self.window == "npc" else None
 
-    def goods(self, number):
-        if self.window != "cards" or number != CARD_SHOP:
+    def button(self):
+        return self.window_size[0] - 73, self.window_size[1] - 16
+
+    def _shown(self):
+        there = GROUPS[self.group]
+        if not self.text:
+            return tuple(there)
+        found = self.card and self.group in (0, 16) and self.text in "ve vao map cho phep auto (3 tieng)"
+        return (*(there if len(self.text) < 3 else ())[:5], *([self.card.index] if found else ()))
+
+    def _in_hub(self, x, y):
+        """(tile, line on the left, button) at a place in pixels from the middle of the game window."""
+        x -= self.aside
+        for number, (a, b) in HUB_BUTTONS.items():
+            if math.dist((x, y), (a, b)) < 13 and (number in (CART, 1)) != self.asking:
+                return -1, -1, number
+        if self.asking:
+            return -1, -1, 0
+        if -410 < x < -178 and -223 < y < 175:
+            return -1, {0: 0, 9: 10, 10: 15, 11: 16}.get(int((y + 223) // 32), 1), 0
+        column, row = (x + 57 + 83) / 181.5, (y + 181.5 + 69) / 152
+        if 0 <= column < 3 and 0 <= row < 3 and column % 1 < 0.91 and row % 1 < 0.9:
+            tile = int(row) * 3 + int(column)
+            return tile if tile < len(self._shown()) else -1, -1, 0
+        return -1, -1, 0
+
+    def hub(self):
+        if self.window != "hub":
             return None
-        return Goods(self.goods_there, SOLD, self.goods_first, self.picked, SOLD_TICK, self.basket)
+        tile, line, under = self._in_hub(*(v * size / 2 for v, size in zip(self.at, self.window_size)))
+        return Hub(self.card, self._shown(), self.text, self.picked, tile, line, under, self.asking, self.many)
 
-    def question(self):
-        return (self.window_size[0] // 2 - 30, self.window_size[1] // 2 + 24) if self.asking else None
-
-    def _click_goods(self, x, y):
-        x, y = x * self.window_size[0], y * self.window_size[1]
+    def _click_hub(self, x, y):
+        x, y = (x - 0.5) * self.window_size[0], (y - 0.5) * self.window_size[1]
         if self.deaf:
             self.deaf -= 1
-        elif self.asking:
-            yes = self.question()
-            if abs(y - yes[1]) < 14 and abs(x - yes[0]) < 14:
-                self.asking, self.sent, self.arrives = False, self.sent + 1, self.delay and self.t + self.delay
-        elif math.dist((x, y), SOLD_TICK) < 15:
-            self.asking = self.picked >= 0
-        elif SOLD[0] < x < SOLD[2] and SOLD[1] < y < SOLD[3]:
-            row, inside = divmod(y - SOLD[1], ROW)
-            i = self.goods_first + int(row)
-            if x < SOLD[0] + 285:
-                self.basket, self.picked = (0, 0) if i != self.picked else self.basket, i
-            elif abs(x - SOLD[0] - 295) < 5 and inside < 10 and self.picked >= 0:
-                self.basket = self.goods_there[i].uid, self.basket[1] + 1
+            return
+        tile, line, under = self._in_hub(x, y)
+        self.typing = not self.asking and -403 < x < -143 and -314 < y < -279
+        if tile >= 0:
+            self.picked = self._shown()[tile]
+        elif line in GROUPS:
+            self.group = line
+        elif under == CART:
+            self.asking, self.many = self.picked >= 0, 1
+        elif under in (FEWER, MORE):
+            self.many = max(1, self.many + (1 if under == MORE else -1))
+        elif under == 14:
+            self.asking = False
+        elif under == 1:
+            self.window = None
+        elif under == CONFIRM:
+            assert self.card and self.picked == self.card.index, "bought something else"
+            self.asking, self.sent, self.arrives = False, self.sent + 1, self.delay and self.t + self.delay
 
     def _receive(self):
         """What was bought, however many that are."""
-        good, self.arrives = next(g for g in self.goods_there if g.uid == self.basket[0]), None
-        for number, each in good.price:
+        self.arrives = None
+        for number, each in self.card.price:
             cell, item = next((c, i) for c, i in self.items.items() if i.number == number)
-            self.items[cell] = item._replace(count=item.count - each * self.basket[1])
-        for _ in range(self.basket[1]):
+            self.items[cell] = item._replace(count=item.count - each * self.many)
+        for _ in range(self.many):
             cell = max(self.items) + 1
-            self.items[cell] = Item(5000 + cell, good.number, cell, False, CARD if good.number == ACCESS else "Pin")
+            self.items[cell] = Item(5000 + cell, ACCESS, cell, False, CARD)
 
     def _line(self, x, y):
         """The entry of the NPC's list under a place on the screen, else None."""
@@ -184,8 +212,6 @@ class FakeCity(FakeGame):
         if self.window == "bag" and self._cell(*((v + 1) / 2 for v in self.at)):
             rows = (max(self.items) - FIRST) // ACROSS + 1
             self.step = min(max(0, rows - self.rows), max(0, self.step - notches))
-        elif self.window == "cards":
-            self.goods_first = min(max(0, len(self.goods_there) - 8), max(0, self.goods_first - notches))
         elif self.inside() and not self.window:
             self.zoom = min(max(1.0, self.near), max(0.1, self.zoom + 0.06 * notches * self.wheel_way))
 
@@ -288,8 +314,8 @@ class FakeCity(FakeGame):
         elif self.window == "bag":
             if double:
                 self._use(self._cell(x, y))
-        elif self.window == "cards":
-            self._click_goods(x, y)
+        elif self.window == "hub":
+            self._click_hub(x, y)
         elif self.window == "npc":
             line = self._line(x, y)
             if line is None or self.asleep:
@@ -304,6 +330,11 @@ class FakeCity(FakeGame):
                 self.map, self.window = TRAINING, None
                 self.pos, self.dir, self.up = (800.0, 1000.0, 9440.0), (0.0, 0.0, -1.0), (0.0, 1.0, 0.0)
                 self.speed, self.rate = 288.0, [0.0, 0.0]
+        elif self.window in (None, "chat") and near((x, y), [a / b for a, b in zip(self.button(), self.window_size)], 0.02):
+            if self.shut:
+                self.shut -= 1
+            else:
+                self.window, self.goal, self.asking, self.typing = "hub", None, False, False
         elif self.window in (None, "chat"):
             if on_popup((x, y), self.window_size) and not self.by_hand:
                 raise AssertionError(f"clicked at {x:.2f} {y:.2f}, where the game has a button that costs something")
@@ -318,10 +349,8 @@ class FakeCity(FakeGame):
         railing = None                          # its top, where the line of sight last left the floor
         for k in range(1, 800):
             p = [e + v * k * 0.5 for e, v in zip(eye, d)]
-            if math.hypot(p[0] - NPC[0], p[2] - NPC[1]) < 5 and HIGH <= p[1] <= HIGH + 18:
+            if math.hypot(p[0] - self.npc[0], p[2] - self.npc[1]) < 5 and self.high <= p[1] <= self.high + 18:
                 return SHOP
-            if len(self.floors) > len(FLOORS) and math.hypot(p[0] - SELLER[0], p[2] - SELLER[1]) < 5 and HIGH <= p[1] <= HIGH + 18:
-                return CARD_SHOP
             height = floor(p[0], p[2], self.floors)
             if any(math.hypot(p[0] - a, p[2] - b) < 5 and (height or LOW) <= p[1] <= (height or LOW) + 18 for a, b in self.stalls):
                 return OTHER
@@ -339,11 +368,8 @@ class FakeCity(FakeGame):
     def _click_world(self, x, y):
         p = self._under(x, y)
         if p == SHOP:
-            if math.hypot(self.pos[0] - NPC[0], self.pos[2] - NPC[1]) < 50:
+            if math.hypot(self.pos[0] - self.npc[0], self.pos[2] - self.npc[1]) < 50:
                 self.opens = self.opens or self.t + self.answer
-        elif p == CARD_SHOP:
-            if math.hypot(self.pos[0] - SELLER[0], self.pos[2] - SELLER[1]) < 50:
-                self.window, self.goal, self.picked, self.basket, self.goods_first = "cards", None, -1, (0, 0), 0
         elif p == OTHER:
             self.window, self.goal = "stall", None
         elif p:
@@ -356,7 +382,10 @@ class FakeCity(FakeGame):
     def tap(self, key):
         super().tap(key)
         if self.inside():
-            if key == CODES["I"] and self.window in (None, "bag"):
+            if self.window == "hub" and self.typing and key in (*KEYS, 0x0E, CODES["Esc"]):
+                self.typing = key != CODES["Esc"]
+                self.text = self.text[:-1] if key == 0x0E else self.text + KEYS.get(key, "")
+            elif key == CODES["I"] and self.window in (None, "bag"):
                 self.window = None if self.window else "bag"
             elif key == CODES["Enter"]:
                 self.window = {"supply": None, None: "chat"}.get(self.window, self.window)
@@ -365,3 +394,12 @@ class FakeCity(FakeGame):
             elif key == CODES["Esc"]:
                 self.menus += not self.window
                 self.window = None if self.window else "menu"
+
+    def rebuilt(self, city=CITY):
+        """The city since 2026-12-30, or its twin: a round place, flat, with the shops on its edge, as in the map files."""
+        x, y, z = SHIFT if city != CITY else (0, 0, 0)
+        self.city, self.high = city, 374.0 + y
+        self.floors = [(690 + x, 1510 + x, 4690 + z, 5510 + z, self.high, self.high)]
+        self.npc = 1467.0 + x, 5226.0 + z
+        self.arrivals = [(1350.0 + x, 5100.0 + z + d, -90) for d in (0, -60, 60)]
+        return self

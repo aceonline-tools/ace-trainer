@@ -9,8 +9,8 @@ from acetrainer.game import GameError
 from acetrainer.lookout import Lookout, heading, wrap
 from acetrainer.pad import on_popup
 from acetrainer.route import RouteError
-from acetrainer.shop import CARD_CITY, CARD_SHOP, POINTS, PRICE, Buy, Warp
-from acetrainer.streets import BELOW, CITIES, DOWN, UP, Streets, Trip, flat
+from acetrainer.shop import POINTS, PRICE, Buy, Warp
+from acetrainer.streets import CITIES, Streets, Trip, flat
 from acetrainer.walker import Blocked, Walker
 
 COUNTDOWN = 10.0        # seconds to cancel, and for the city to load
@@ -203,14 +203,16 @@ class Player:
 class CityTrip:
     """From the arrival in the city to the training map. trips: all of this city, from old to new."""
 
-    def __init__(self, trips, target, bag, now, note=lambda text: None, shops=None, buy=False):
+    def __init__(self, trips, target, bag, now, note=lambda text: None, shops=None, buy=False, city=None, ways=()):
         """bag, shops: a Bag and Shops, or None if they cannot be read. Without shops the recorded clicks are repeated.
-        buy: get an access card from the shop when there is none in the bag.
+        buy: buy an access card when there is none in the bag. city, ways: the city, if there are no trips, and the known
+        Roads to its warp shop.
         """
-        self.buy, self.shopping, self.buying, self.bought = buy, False, None, False
-        self.trip, self.trips, self.target, self.bag, self.note = trips[-1], trips, target, bag, note
+        self.buy, self.buying, self.bought = buy, None, False
+        self.trip, self.trips, self.target, self.bag, self.note = trips[-1] if trips else None, trips, target, bag, note
+        self.city = self.trip.city if trips else city
         self.shops, self.warp = shops, None
-        self.streets, self.lookout = Streets(trips), Lookout(note)
+        self.streets, self.lookout = Streets([*trips, *ways]), Lookout(note)
         self.go, self.seen_at, self.doing = now + COUNTDOWN, now, self._count
         self.viewed_at = now
         self.player = self.walker = self.arrived_at = self.using = None
@@ -218,7 +220,7 @@ class CityTrip:
         self.avoid, self.legs = [], []
         self.stuck_at, self.stuck, self.escapes = None, 0, 0
         self.card_used, self.walked = "", False      # card_used: "used", or "worn" if one was running already
-        self.at_npc = _useful(without_card(self.trip.npc))      # the card is found in the bag, not where it was then
+        self.at_npc = _useful(without_card(self.trip.npc)) if trips else []      # the card is found in the bag, not where it was then
         self.called, self.trace, self.lame = False, [], False       # trace: every click of the walking
         self.note(f"{len(trips)} trips, {len(self.streets.left)} street points")
 
@@ -235,7 +237,7 @@ class CityTrip:
             if self.arrived_at is None:
                 self.arrived_at = now
             return None if now - self.arrived_at >= SETTLE else "On the training map."
-        if state.map != self.trip.city:
+        if state.map != self.city:
             raise Stopped("The character is in the other city now.")
         if self.doing != self._count and not pad.in_front():
             if not self.called:
@@ -271,6 +273,8 @@ class CityTrip:
 
     def _same_size(self, pad):
         """Recorded places on the screen are only right in a window of the same size."""
+        if not self.trip:
+            raise Stopped("The shops cannot be read, and no trip is recorded for this city. Record one with F7.")
         if tuple(pad.size() or self.trip.window) != self.trip.window:
             raise Stopped("The game window has another size than when the city trip was recorded "
                           f"({self.trip.window[0]} x {self.trip.window[1]}).")
@@ -296,8 +300,8 @@ class CityTrip:
         if result == "none":
             if not self.buy or self.bought:
                 raise Stopped("There is no access card left in the bag.")
-            self._go_shopping(state, now)
-            return "Going to buy an access card."
+            self._go_shopping(now)
+            return "Buying an access card."
         if result:
             self.note({"used": "used an access card", "worn": "an access card is running already"}.get(
                 result, "could not use the access card"))
@@ -305,49 +309,34 @@ class CityTrip:
             self._open_map(now) if self.walked else self._walk_to_npc(state, now)
         return "Using an access card."
 
-    def _go_shopping(self, state, now):
-        """Nothing was used yet, so this is the same as arriving, only with another goal."""
-        if not self.shops or self.trip.city != CARD_CITY:
-            raise Stopped("There is no access card left in the bag, and none can be bought here.")
+    def _go_shopping(self, now):
+        if not self.shops:
+            raise Stopped("There is no access card left in the bag, and the shop cannot be read to buy one.")
         points = count_of(self.bag.items(), POINTS)
         if points < PRICE:
             raise Stopped(f"There is no access card left in the bag, and {points} SP Points are too few to buy one.")
-        self.note(f"no access card, going to buy one from {[round(v) for v in state.pos]}")
-        self._head_for([*self.trips, BELOW, UP], True)
-        self._walk_to_npc(state, now)
-
-    def _head_for(self, ways, shopping):
-        self.streets, self.shopping, self.walked = Streets(ways), shopping, False
-        self.misses = self.closed = self.again = self.escapes = self.stuck = 0
-        self.avoid, self.stuck_at = [], None
+        self.note("no access card in the bag, buying one")
+        self.unsold = 0
+        self.buying, self.doing = Buy(self.shops, self.bag, now, self.note), self._shop
 
     def _shop(self, state, view, pad, now):
-        """Buy one card, and go back with it."""
+        """Buy one card with the `Cửa Hàng` button, from wherever it is."""
         try:
-            result = self.buying.step(view, pad, now)
+            result = self.buying.step(pad, now)
         except GameError as e:
             if not pad.in_front():
                 raise
-            raise Stopped(f"No access card was bought. {e}")
+            raise Stopped((f"The game was told to buy an access card, look whether it came. {e}" if self.buying.told
+                           else f"No access card was bought. {e}"))
         if result == "bought":
             self.bought = True
-            self._leave_shop(pad)
-            self._head_for([BELOW, DOWN, *self.trips], False)
-            self._use_card(now + 1.0)
+            self._use_card(now)
         elif result:
-            self.misses += 1
-            self.note(f"miss {self.misses}: " + ("no part of the card shop can be clicked from here" if result == "unseen"
-                                                 else "no access card was bought"))
-            if self.misses >= TRIES:
+            self.unsold += 1
+            if self.unsold >= TRIES:
                 raise Stopped(f"Could not buy an access card in {TRIES} tries.")
-            self.lookout.other()
-            self._leave_shop(pad)
-            self._come_again(now)
+            self.buying = Buy(self.shops, self.bag, now + 1.0, self.note)
         return "Buying an access card."
-
-    def _leave_shop(self, pad):
-        if self.shops.open():
-            pad.tap(CODES["Esc"])
 
     def _come_again(self, now):
         """Go back a little and return to the NPC. If that works, no window is open."""
@@ -400,9 +389,8 @@ class CityTrip:
             return False
         if not opened or self.closed >= ESCAPES:
             return False
-        wanted = opened[0] == CARD_SHOP if self.shopping else opened[1]
-        if wanted and not self.legs and flat(state.pos, self.streets.points[self.streets.goal]) <= NEAR_NPC:
-            self.note(f"the {self._goal} is open already")
+        if opened[1] and not self.legs and flat(state.pos, self.streets.points[self.streets.goal]) <= NEAR_NPC:
+            self.note("the warp shop is open already")
             self._use(now)
         else:
             self.closed += 1
@@ -412,18 +400,12 @@ class CityTrip:
         return True
 
     def _without_shops(self, why):
-        if self.shopping:
-            raise Stopped(f"No access card was bought. {why}")
         self.note(f"shops: {why} The recorded clicks are used instead")
         self.shops = None
 
-    @property
-    def _goal(self):
-        return "card shop" if self.shopping else "warp shop"
-
     def _walk(self, state, view, pad, now):
         if self._shop_open(state, pad, now):
-            return f"Walking to the {self._goal}."
+            return "Walking to the warp shop."
         w = self.walker
         lost = not any(state.dir)
         if lost and not self.lame:
@@ -442,7 +424,7 @@ class CityTrip:
                 if self.legs:
                     self.walker = Walker(self.legs.pop(0), now, self.trace, -1, self.lookout, CLOSE)
                 else:
-                    self.note(f"at the {self._goal} after {w.clicks} clicks, {[round(v) for v in state.pos]}"
+                    self.note(f"at the warp shop after {w.clicks} clicks, {[round(v) for v in state.pos]}"
                               + (", its window may be open already" if w.short else ""))
                     self.again = TRIES if w.short else self.again       # the camera cannot be turned then
                     self._use(now)
@@ -451,18 +433,15 @@ class CityTrip:
                 raise Stopped("The game has lost the character's direction, so it is invisible and cannot walk. "
                               "Leave the city or log in again.")
             self._blocked(state, pad, now)
-        return f"Walking to the {self._goal}, {w.left[w.at]:.0f} m left."
+        return f"Walking to the warp shop, {w.left[w.at]:.0f} m left."
 
     def _use(self, now):
-        if self.shopping:
-            self.buying, self.doing = Buy(self.shops, self.bag, self.streets.points[self.streets.goal], now, self.note), self._shop
-            return
         self.walked = True
         self._open_map(now) if self.card_used else self._use_card(now)
 
     def _open_map(self, now):
         if self.shops:
-            self.warp, self.doing = Warp(self.shops, self.target, self.trip.way[-1], now, self.note), self._warp
+            self.warp, self.doing = Warp(self.shops, self.target, self.streets.points[self.streets.goal], now, self.note), self._warp
             return
         strict, height = self.again < TRIES, HEIGHTS[(self.tries + self.misses + self.repeats) % len(HEIGHTS)]
         self.player = Player(self.at_npc, now, height, strict, strict and not self.lookout.upright.stuck)

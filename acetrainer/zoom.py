@@ -13,7 +13,7 @@ import threading
 import time
 from typing import NamedTuple, Optional
 
-from acetrainer.game import CAMERA_NAME, CAMERA_SLOT, GameError, Memory, _pointer, find_objects, is_a
+from acetrainer.game import CAMERA_NAME, CAMERA_SLOT, GameError, Memory, _pointer, find_objects, is_a, slot
 
 # Places in the camera object. The first group was confirmed on the live client on 2026-12-28.
 FOV = 208                               # game's own: field of view (radians), aspect, near, far
@@ -218,7 +218,7 @@ class Zoom:
     def _find(self):
         mem = self._mem
         base, size = mem.module()
-        known = _pointer(mem, base + CAMERA_SLOT)
+        known = _pointer(mem, slot(mem, CAMERA_SLOT, CAMERA_NAME))
         if is_a(mem, base, size, known, CAMERA_NAME):
             return known
         for cameras in find_objects(mem, CAMERA_NAME, CAMERA_SLOT):

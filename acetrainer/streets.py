@@ -19,20 +19,22 @@ KEYS = ("left", "I", "Enter", "Esc")
 
 
 class Road(NamedTuple):
-    """A way through a city that is known without a recording."""
+    """A way to the warp shop that is known without a recording."""
     way: tuple
 
 
-# City 1051, walked live on 2026-12-30: from the shop that sells access cards (upstairs, on the east side) down the north
-# east stairs, west along the ground floor and up the south stairs to the warp shop. It must be left the way one comes: other
-# ways down from there end at a wall. The second one leads there from below the shop, where one can arrive.
-DOWN = Road(((1319, 374, 5224), (1345, 374, 5223), (1345, 374, 5170), (1500, 374, 5105), (1500, 374, 4680), (1413, 374, 4680),
-             (1413, 303, 4890), (1300, 303, 4900), (860, 303, 4900), (853, 303, 4996), (876, 303, 5059), (900, 303, 5120),
-             (916, 303, 5187), (924, 303, 5252), (925, 314, 5286), (926, 330, 5320), (924, 343, 5348), (921, 358, 5380),
-             (918, 373, 5413), (931, 374, 5445), (944, 374, 5474), (965, 374, 5496), (996, 374, 5512), (1059, 374, 5529),
-             (1132, 374, 5546), (1163, 374, 5557), (1183, 374, 5576), (1192, 374, 5605), (1197, 374, 5623)))
-BELOW = Road(((1194, 303, 5326), (1274, 303, 5231), (1144, 303, 4900)))
-UP = Road(DOWN.way[::-1])
+# The cities since the update of 2026-12-30: a round place, on whose edge all shops stand, 412 m from the middle at
+# (1100, 5100). The shops of 1052 stand as in 1051, only at other coordinates.
+SHIFT = 20, 658, 70                     # from 1051 to 1052
+TO_WARP = (1350, 374, 5100), (1445, 374, 5215)
+WAYS = {1051: (Road(TO_WARP),), 1052: (Road(tuple(tuple(a + b for a, b in zip(p, SHIFT)) for p in TO_WARP)),)}
+MOVED = 80.0            # metres from the end of a recorded trip to the warp shop: more, and the city was rebuilt since
+
+
+def fits(trip, ways=WAYS):
+    """False for a trip recorded before the city was rebuilt: its way leads nowhere now."""
+    known = ways.get(trip.city)
+    return not known or flat(trip.way[-1], known[-1].way[-1]) <= MOVED
 
 
 def flat(a, b):

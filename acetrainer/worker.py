@@ -15,8 +15,8 @@ from acetrainer.flight import Flight, Stopped
 from acetrainer.game import LANDED, AntiCheatActive, Camera, GameError
 from acetrainer.respawn import SAME_SPOT, Respawn, is_dead, pick_route
 from acetrainer.route import Recorder, RouteError
-from acetrainer.shop import CARD_CITY, POINTS, PRICE, Shops
-from acetrainer.streets import CITIES
+from acetrainer.shop import POINTS, PRICE, Shops
+from acetrainer.streets import CITIES, WAYS
 from acetrainer.threats import Threats
 from acetrainer.trip import CityTrip, TripRecorder
 from acetrainer.zoom import CHANGED, NORMAL, SEARCHING, Look, Zoom
@@ -91,6 +91,7 @@ class Worker:
         self._watcher = self._camera = None
         self._camera_at = 0.0
         self._trips, self._city_done = [], False
+        self.ways = WAYS
         self.toured = queue.Queue()         # finished city trips, for the window to save
         self._connect, self._make_pad, self._hotkeys, self._now, self._sleep = connect, make_pad, hotkeys, now, sleep
         self.status = Status()
@@ -365,11 +366,11 @@ class Worker:
         if not self._route:
             return self._set(text="Record a route first.", good=False)
         state, (limit, go, buy) = self.status.state, self._plan
-        if not self._trips:
+        if not self._trips and not any(self.ways.values()):
             go = False
         self._buy = go and buy
-        if state.map in CITIES and (not go or self._no_card(state)):
-            return self._set(text=f"You are in the city and {self._missing_card(state) if go else 'access cards are off'}. "
+        if state.map in CITIES and (not go or self._no_card()):
+            return self._set(text=f"You are in the city and {self._missing_card() if go else 'access cards are off'}. "
                                   "Go to the training map, "
                                   "then press Home.", good=False)
         if state.map not in CITIES and state.map != self._route.map:
@@ -407,24 +408,22 @@ class Worker:
         if self.status.mode == "farming":
             self._finish(why, None)
 
-    def _no_card(self, state):
-        """There is none to use in this city, and none can be bought."""
-        return self.status.cards == 0 and not self._worn and bool(self._missing_card(state))
+    def _no_card(self):
+        """There is none to use, and none can be bought."""
+        return self.status.cards == 0 and not self._worn and bool(self._missing_card())
 
-    def _missing_card(self, state):
+    def _missing_card(self):
         """Why none can be bought, or an empty text."""
         none, points = "there is no access card in the bag", self.status.points
         if not self._buy:
             return none
-        if state.map != CARD_CITY:
-            return f"{none}, and the app can only buy one in city {CARD_CITY}"
         return "" if (points or 0) >= PRICE else f"{none}, and {points or 0} SP Points are too few to buy one"
 
     def _begin_city(self, state):
         """In the city, with access cards to use."""
         self._city_done = True
-        trips = [t for t in self._trips if t.city == state.map]
-        problem = (f"No trip is recorded for city {state.map}. Record one with F7." if not trips
+        trips, ways = [t for t in self._trips if t.city == state.map], self.ways.get(state.map, ())
+        problem = (f"No trip is recorded for city {state.map}. Record one with F7." if not trips and not ways
                    else "Choose a route on the training map first." if not self._route or self._route.map in CITIES
                    else "")
         if problem:
@@ -437,7 +436,8 @@ class Worker:
         except GameError as e:
             shops = None
             self._note(f"shops: {e} The recorded clicks are used instead")
-        self._job = CityTrip(trips, self._route.map, self._bag, self._now(), self._note, shops, self._buy)
+        self._job = CityTrip(trips, self._route.map, self._bag, self._now(), self._note, shops, self._buy,
+                             state.map, ways)
         self._set(mode="city", good=None)
 
     def _city(self, state):
@@ -648,11 +648,11 @@ class Worker:
             self._city_done = False
         elif not self._city_done and self.status.mode in ("idle", "waiting", "farming"):
             self._leave_farm("Pushed to the city.")
-            if self.status.going_back and not self._no_card(state):
+            if self.status.going_back and not self._no_card():
                 self._begin_city(state)
             elif self.status.watching or self.status.going_back:
                 self._city_done = True
-                why = self._missing_card(state) if self.status.going_back else "access cards are off"
+                why = self._missing_card() if self.status.going_back else "access cards are off"
                 self._end_training(f"You are in the city and {why}, so training stopped.")
         if self._broken_off:
             (route, until), self._broken_off = self._broken_off, None

@@ -1,11 +1,12 @@
 import struct
 import unittest
+from unittest import mock
 
 from acetrainer import game
 from acetrainer.pad import Pad
 from acetrainer.pilot import dot, unit
 
-BASE, HEAP, SIZE, SHIP, ID_AT = 0x140000000, 0x20000000, 0x1030000, 0x100, 3256
+BASE, HEAP, SIZE, SHIP, ID_AT = 0x140000000, 0x20000000, 0x1200000, 0x100, 3256
 # Position, next position, up and direction, exactly as printed by the real game on 2026-12-29.
 REAL = bytes.fromhex("87faf54428393e44e117164587faf54428393e44e1171645799ff7befbde563fbe277e3e3a60a6bc59a38b3e833d76bf")
 
@@ -108,6 +109,34 @@ class ShipTest(unittest.TestCase):
             s = ship.read()
             self.assertEqual((s.hp, s.phase, s.map), (0, 3, 3003))
             self.assertTrue(all(abs(v) < 1e5 for v in (*s.pos, *s.dir, *s.up)))
+
+    def test_an_update_of_the_game_moves_the_pointers(self):
+        def memory(ship_slot, camera_slot):
+            mem = FakeMemory(ship_slot)
+            name, col, vtable, at = 0x4010, 0x4100, 0x4200, 0x9000
+            mem.image[name:name + len(game.CAMERA_NAME)] = game.CAMERA_NAME
+            struct.pack_into("<6I", mem.image, col, 1, 0, 0, name - 16, 0, col)
+            struct.pack_into("<Q", mem.image, vtable, BASE + col)
+            struct.pack_into("<Q", mem.heap, at, BASE + vtable + 8)
+            if camera_slot:
+                struct.pack_into("<Q", mem.image, camera_slot, HEAP + at)
+            return mem
+
+        def where(mem):
+            return game.slot(mem, game.CAMERA_SLOT, game.CAMERA_NAME) - BASE
+
+        self.assertEqual(where(memory(game.SHIP_SLOT, game.CAMERA_SLOT)), game.CAMERA_SLOT)
+        self.assertEqual(where(memory(game.SHIP_SLOT, None)), game.CAMERA_SLOT)         # the known client, no camera now
+        moved = memory(0x5000, 0x5008)
+        self.assertEqual(where(moved), 0x5008)
+        moved.image[0x5008:0x5010] = bytes(8)                   # gone for a while: its place stays known
+        self.assertEqual(where(moved), 0x5008)
+        late = memory(0x5000, None)
+        self.assertEqual(where(late), game.CAMERA_SLOT)
+        struct.pack_into("<Q", late.image, 0x5008, HEAP + 0x9000)
+        self.assertEqual(where(late), game.CAMERA_SLOT)         # not searched for all the time
+        with mock.patch.object(game.time, "monotonic", return_value=1e12):
+            self.assertEqual(where(late), 0x5008)
 
     def test_camera(self):
         from tests.fake_city import FakeCity

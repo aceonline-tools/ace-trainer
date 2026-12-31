@@ -1,72 +1,79 @@
 {
- "about": "SkyClient DX11, 64-bit. Data addresses and offsets measured on the running game by reading only, 2026-12-28 to 2026-12-30. No byte patterns. A game update can move the slots; the class names normally stay, so check the class of an object before using it.",
+ "about": "SkyClient DX11, 64-bit. Data addresses and offsets measured on the running game by reading only, 2026-12-28 to 2026-12-31. No byte patterns. A game update can move the slots; the class names normally stay, so check the class of an object before using it.",
  "client": {
   "process": "SkyClient.exe",
   "exe_base": 5368709120,
-  "exe_size": 29569024,
-  "timestamp": 1798389135,
+  "exe_size": 30269440,
+  "timestamp": 1798646118,
   "note": "timestamp is TimeDateStamp in the exe header; another value means another version, so check the slots again"
  },
  "how_to_read": "address of an object = 8-byte pointer stored at exe_base + exe_offset. All field offsets below are decimal bytes from the start of that object.",
  "slots": {
   "ship": {
    "class": "CShuttleChild",
-   "exe_offset": 16935488,
-   "exe_offset_hex": "0x1026a40",
-   "address": 5385644608,
+   "exe_offset": 17844008,
+   "exe_offset_hex": "0x1104728",
+   "address": 5386553128,
    "note": "the player's own ship; also follows the character in a city"
   },
   "camera": {
    "class": "CCamera",
-   "exe_offset": 16935176,
-   "exe_offset_hex": "0x1026908",
-   "address": 5385644296
+   "exe_offset": 17843704,
+   "exe_offset_hex": "0x11045f8",
+   "address": 5386552824
   },
   "scene": {
    "class": "CSceneData",
-   "exe_offset": 16935160,
-   "exe_offset_hex": "0x10268f8",
-   "address": 5385644280
+   "exe_offset": 17843688,
+   "exe_offset_hex": "0x11045e8",
+   "address": 5386552808
   },
   "character": {
    "class": "CCharacterChild",
-   "exe_offset": 16935368,
-   "exe_offset_hex": "0x10269c8",
-   "address": 5385644488,
+   "exe_offset": 17843888,
+   "exe_offset_hex": "0x11046b0",
+   "address": 5386553008,
    "note": "the walking character in a city"
   },
   "database": {
    "class": "CAtumDatabase",
-   "exe_offset": 16935360,
-   "exe_offset_hex": "0x10269c0",
-   "address": 5385644480
+   "exe_offset": 17843880,
+   "exe_offset_hex": "0x11046a8",
+   "address": 5386553000
   },
   "application": {
    "class": "CAtumApplication",
-   "exe_offset": 16935416,
-   "exe_offset_hex": "0x10269f8",
-   "address": 5385644536,
+   "exe_offset": 17843936,
+   "exe_offset_hex": "0x11046e0",
+   "address": 5386553056,
    "note": "the value used as game_main in the Prominence pack"
   },
   "game_main": {
    "class": "CINFGameMain",
-   "exe_offset": 16935424,
-   "exe_offset_hex": "0x1026a00",
-   "address": 5385644544,
+   "exe_offset": 17843944,
+   "exe_offset_hex": "0x11046e8",
+   "address": 5386553064,
    "note": "the game's window manager"
   },
   "field_socket": {
    "class": "CFieldSocketManager",
-   "exe_offset": 16935448,
-   "exe_offset_hex": "0x1026a18",
-   "address": 5385644568
+   "exe_offset": 17843968,
+   "exe_offset_hex": "0x1104700",
+   "address": 5386553088
   },
   "message_boxes": {
    "class": "CINFWindow",
-   "exe_offset": 16935352,
-   "exe_offset_hex": "0x10269b8",
-   "address": 5385644472,
+   "exe_offset": 17843872,
+   "exe_offset_hex": "0x11046a0",
+   "address": 5386552992,
    "note": "what shows the questions of the game"
+  },
+  "item_prices": {
+   "class": "std::vector of goods_record, not an object",
+   "exe_offset": 17683568,
+   "exe_offset_hex": "0x10dd470",
+   "address": 5386392688,
+   "note": "the prices of everything that is paid with items; 232 on 2026-12-31"
   }
  },
  "fields": {
@@ -263,7 +270,8 @@
   "CSceneData": {
    "event_objects": {
     "offset": 896,
-    "type": "std::vector of pointers CObjectChild"
+    "type": "std::vector of pointers CObjectChild",
+    "note": "since the update of 2026-12-30 only some of them; the others are reached with next and previous"
    },
    "event_objects_again": {
     "offset": 1272,
@@ -279,28 +287,37 @@
     "offset": 80,
     "type": "float[3]"
    },
-   "object_code": {
-    "offset": 400,
-    "type": "i32"
-   },
    "is_event": {
-    "offset": 448,
+    "offset": 512,
     "type": "u8"
    },
    "event_type": {
-    "offset": 449,
+    "offset": 513,
     "type": "u8",
     "note": "9 = opens a shop"
    },
    "building_number": {
-    "offset": 452,
+    "offset": 516,
     "type": "u16",
     "note": "9008 = warp shop in city 1051"
+   },
+   "next": {
+    "offset": 8,
+    "type": "pointer CObjectChild",
+    "note": "0 at the end; with previous it leads to all objects of the map"
+   },
+   "previous": {
+    "offset": 16,
+    "type": "pointer CObjectChild"
+   },
+   "object_code": {
+    "offset": 448,
+    "type": "i32"
    }
   },
   "CCharacterChild": {
    "object_under_cursor": {
-    "offset": 2176,
+    "offset": 2296,
     "type": "pointer CObjectChild",
     "note": "0 on the floor; renewed only when the mouse moves"
    }
@@ -317,6 +334,11 @@
    "skill_icons": {
     "offset": 456,
     "type": "pointer CINFSkill"
+   },
+   "shop_button": {
+    "offset": 2600,
+    "type": "pointer CINFImageBtn",
+    "note": "the Cửa Hàng button, bottom right"
    }
   },
   "CINFInterface": {
@@ -672,6 +694,114 @@
     "offset": 112,
     "type": "text",
     "note": "cp1258"
+   }
+  },
+  "CAtumDatabase": {
+   "buildings": {
+    "offset": 248,
+    "type": "std::map of pointers building_record, key u32 = number"
+   }
+  },
+  "CINFCityCashShop": {
+   "hub": {
+    "offset": 64,
+    "type": "pointer CINFShopHub",
+    "note": "in CINFCityBase shop_windows once it was opened; open_building is number 9999 while it is open"
+   }
+  },
+  "CINFShopHub": {
+   "search_box": {
+    "offset": 176,
+    "type": "pointer CINFTextBox"
+   },
+   "offers": {
+    "offset": 208,
+    "type": "std::vector of offer_record",
+    "note": "544 on 2026-12-31"
+   },
+   "shown": {
+    "offset": 232,
+    "type": "std::vector of i32",
+    "note": "indices of the offers in the list now, after category and search"
+   },
+   "chosen": {
+    "offset": 340,
+    "type": "i32",
+    "note": "index of the offer, -1 = none; stays when the window is closed"
+   },
+   "tile_under_cursor": {
+    "offset": 344,
+    "type": "i32",
+    "note": "place in the list, -1 = none"
+   },
+   "category_under_cursor": {
+    "offset": 356,
+    "type": "i32",
+    "note": "0 = Tất cả, 16 = Orb / Event; -1 = none"
+   },
+   "button_under_cursor": {
+    "offset": 368,
+    "type": "i32",
+    "note": "1 close, 3 cart, 12 fewer, 13 more, 14 cancel, 15 confirm, 16 quantity, 0 none"
+   },
+   "item_under_cursor": {
+    "offset": 376,
+    "type": "i32",
+    "note": "item number"
+   },
+   "asks_to_confirm": {
+    "offset": 420,
+    "type": "i32",
+    "note": "1 while Xác nhận mua is open"
+   },
+   "quantity": {
+    "offset": 424,
+    "type": "i32"
+   },
+   "quantity_box": {
+    "offset": 520,
+    "type": "pointer CINFTextBox"
+   }
+  },
+  "offer_record": {
+   "item": {
+    "offset": 8,
+    "type": "pointer",
+    "note": "item number at 0 of it"
+   },
+   "paid_with": {
+    "offset": 16,
+    "type": "i32",
+    "note": "0 DP, 1 WP, 2 SPI, 3 items"
+   },
+   "cost": {
+    "offset": 24,
+    "type": "i32"
+   },
+   "shop_number": {
+    "offset": 80,
+    "type": "i32"
+   },
+   "own_number": {
+    "offset": 88,
+    "type": "i32",
+    "note": "as in goods_record"
+   },
+   "price_index": {
+    "offset": 96,
+    "type": "i32",
+    "note": "in item_prices, if paid with items; the record is 144 bytes long"
+   },
+   "name": {
+    "offset": 112,
+    "type": "std::string",
+    "note": "small letters without accents"
+   }
+  },
+  "CINFTextBox": {
+   "text": {
+    "offset": 784,
+    "type": "std::string"
    }
   }
  }

@@ -17,11 +17,11 @@ from PySide6.QtWidgets import (
 from acetrainer.farm_fields import FarmFields
 from acetrainer.overlay import PLACES, Labels, Overlay
 from acetrainer.route import Store
-from acetrainer.shop import CARD_CITY, PRICE
-from acetrainer.streets import CITIES, TripStore
+from acetrainer.shop import PRICE
+from acetrainer.streets import CITIES, TripStore, fits
 from acetrainer.zoom import CHANGED
 
-VERSION = "0.12.0"
+VERSION = "0.14.1"
 ACCENT = "#4f46e5"
 GOOD, WAIT, BAD, QUIET = "#16a34a", "#d97706", "#e11d48", "#808080"      # readable on light and dark
 LINGER = 100            # refreshes (10 s) a result stays above the game when nothing is going on
@@ -171,6 +171,7 @@ class Step(QWidget):
     def open(self, on):
         self.body.setVisible(on)
         self.arrow.setText("▴" if on else "▾")
+        self.updateGeometry()                   # else the tab goes on with the old height
 
     def show_state(self, done, about, colour=QUIET):
         self.about.setText(about)
@@ -273,8 +274,7 @@ class Window(QWidget):
         self.routes, self.length = QComboBox(), label()
         self.use, self.limit, self.place = QCheckBox("Use the next one when the time runs out"), QSpinBox(), QComboBox()
         self.buy, self.use_note = QCheckBox("Buy one when the bag has none"), label()
-        self.buy.setToolTip(f"One at a time, for {PRICE} SP Points each. It never pays with DP, and only knows the shop in "
-                            f"city {CARD_CITY}.")
+        self.buy.setToolTip(f"One at a time, for {PRICE} SP Points each. It never pays with DP.")
         self.limit.setRange(1, 99)
         self.limit.setSuffix(" deaths in a row")
         self.limit.setToolTip("After 5 minutes of hunting the count starts again.")
@@ -316,7 +316,7 @@ class Window(QWidget):
             self.learns.append(learn)
             self.forgets.append(forget)
             cities.append((f"Trip through city {city}", label(
-                "Only needed for access cards. Do it once by hand:"), label(
+                "Not needed: the app knows the way to the warp shop. If it gets stuck there, show it another one:"), label(
                 "1.  Set the size of the game window. Do not change it after this."), label(
                 f"2.  When you arrive in city {city}, press F7 before anything else."), label(
                 "3.  Go back in: Enter for the supply panel, I, double-click the card, Esc, walk to the warp NPC, click it, "
@@ -345,12 +345,17 @@ class Window(QWidget):
         """Make the window as high as the open tab and step need."""
         for n in range(self.tabs.count()):
             page, here = self.tabs.widget(n), n == self.tabs.currentIndex()
-            page.layout().invalidate()
-            page.room = page.layout().totalHeightForWidth(self.width() - 40) if here else 0
+            inside = page.layout()
+            inside.invalidate()
+            # Without text that wraps, as with all steps closed, Qt has no height for a width and answers -1
+            need = (inside.totalHeightForWidth(self.width() - 40) if inside.hasHeightForWidth()
+                    else inside.totalSizeHint().height())
+            page.room = need if here else 0
             page.updateGeometry()
         QTimer.singleShot(0, self, self._shrink)        # once the tabs have noticed
 
     def _shrink(self):
+        self.tabs.updateGeometry()              # else the window may go on with their old height
         self.layout().invalidate()
         self.layout().activate()
         self.resize(self.width(), self.minimumSizeHint().height())
@@ -420,6 +425,7 @@ class Window(QWidget):
 
     def _show_trips(self):
         trips, bad = self.trips.load()
+        trips = [t for t in trips if fits(t, self.worker.ways)]
         if bad:
             self.message = f"Could not read {len(bad)} city trip file(s): {', '.join(bad)}."
         self.known = {city: sum(t.city == city for t in trips) for city in CITIES}
@@ -535,13 +541,13 @@ class Window(QWidget):
             self.main.style().polish(self.main)
 
     def _show_fields(self, s, idle, training):
-        free, trips, some = idle and not training, any(self.known.values()), self.routes.count() > 0
+        free, some = idle and not training, self.routes.count() > 0
         for field in (self.routes, self.saved, self.rename, self.delete):
             field.setEnabled(free and some)
         self.ident.setEnabled(free)
         self.limit.setEnabled(free)
-        self.use.setEnabled(free and trips)
-        self.buy.setEnabled(free and trips and self.use.isChecked())
+        self.use.setEnabled(free)
+        self.buy.setEnabled(free and self.use.isChecked())
         self.farm.show_state(s, free)
         count = ("Found in the bag by themselves, in any cell." if not s.connected
                  else "The bag cannot be read, so cards cannot be used." if s.cards is None
@@ -550,7 +556,7 @@ class Window(QWidget):
         if s.connected and s.points is not None and self.use.isChecked() and self.buy.isChecked():
             more = s.points // PRICE
             count += f" {s.points} SP Points, enough to buy {more or 'none'}{' more' if more else ''}."
-        self.use_note.setText(count if trips else count + " To use them, record a city trip in Setup.")
+        self.use_note.setText(count)
 
     def _show_steps(self, s, idle, training):
         free = s.connected and idle and not training
@@ -570,7 +576,7 @@ class Window(QWidget):
             learn.setText("Give up   F7" if s.mode == "learning" else "Record trip   F7")
             learn.setEnabled(free or s.mode == "learning")
             forget.setEnabled(idle and not training and n > 0)
-        todo = [not self.ident.hasAcceptableInput(), not count, *(not n for n in self.known.values())]
+        todo = [not self.ident.hasAcceptableInput(), not count]
         step = todo.index(True) if True in todo else -1
         if step != self.next_step:              # a step was done: show what comes next
             self.next_step = step

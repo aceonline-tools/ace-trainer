@@ -1,27 +1,29 @@
 """The shops of the city: where they stand, which one the cursor is on, going to a map with the warp shop, and buying an
-access card. Only reads the game; the pad does the clicking.
+access card in the window behind the game's `Cửa Hàng` button. Only reads the game; the pad does the clicking.
 
-Places in memory were measured on the live client on 2026-12-30 and fit the 4.6 source. All of them are reached from
+Places in memory were measured on the live client on 2026-12-30 and, for the objects, again on 2026-12-31 after an update. All of them are reached from
 pointers in the exe, and the class of every object on the way is checked, so nothing is searched for.
 """
 from __future__ import annotations
 
 import math
 import struct
-from typing import NamedTuple
+from array import array
+from typing import NamedTuple, Optional
 
 from acetrainer.bag import ESC, MAIN, MAIN_SLOT, clean, count_of, tree
 from acetrainer.flight import Stopped
-from acetrainer.game import GameError, _is_address, _pointer, is_a
+from acetrainer.game import CHUNK, GameError, _is_address, _pointer, is_a, slot
 from acetrainer.pad import on_popup
 
-SCENE, SCENE_SLOT = b".?AVCSceneData@@\0", 0x10268F8
-PERSON, PERSON_SLOT = b".?AVCCharacterChild@@\0", 0x10269C8
+SCENE, SCENE_SLOT = b".?AVCSceneData@@\0", 0x11045E8
+PERSON, PERSON_SLOT = b".?AVCCharacterChild@@\0", 0x11046B0
 FRAMES, CITY = b".?AVCINFInterface@@\0", b".?AVCINFCityBase@@\0"
 OBJECT, WARP, BAR = b".?AVCObjectChild@@\0", b".?AVCINFCityWarp@@\0", b".?AVCINFScrollBar@@\0"
-OBJECTS = 896                           # in the scene: vector of the objects that do something
-UNDER = 2176                            # in the character: the object under the cursor, renewed when the mouse moves
-PLACE, KIND, BUILDING, OBJECT_SIZE = 80, 449, 452, 456      # in an object
+OBJECTS = 896                           # in the scene: vector of some objects of the map. Each one leads to all others:
+NEIGHBOURS, MOST = (8, 16), 5000        # in an object: the next and the previous one, else 0. At most so many
+UNDER = 2296                            # in the character: the object under the cursor, renewed when the mouse moves
+PLACE, KIND, BUILDING, OBJECT_SIZE = 80, 513, 516, 520      # in an object
 SHOP = 9                                # the KIND of everything that opens a shop
 MAIN_FRAMES, FRAMES_CITY = 32, 344      # pointers from the game's window manager to the city's windows
 WINDOWS, OPEN = 64, 248                 # in them: std::map of the shop windows so far, record of the open building or 0
@@ -31,24 +33,35 @@ MAP_NAME, MAP_FEE, MAP_SIZE = 8, 48, 52         # in a map of it; its number is 
 LIST, ROWS, FIRST, CHOSEN = 96, 124, 136, 160   # in the scroll bar: corners of the list on the screen, rows in view,
 #                                                 the first one in view, the chosen one or -1
 
-EVENT, EVENT_BAR = b".?AVCINFCityInfinityShop@@\0", b".?AVCINFArenaScrollBar@@\0"         # sells for items, not for money
-BUTTON, BOXES, BOX = b".?AVCINFImageBtn@@\0", b".?AVCINFWindow@@\0", b".?AVCINFMessageBox@@\0"
-BOXES_SLOT, ASKING = 0x10269B8, 232     # in the exe: pointer to what shows questions. In it: vector of the open ones
-TICK, EVENT_ROWS, TAB, PICKED, GOODS, BASKET = 112, 200, 224, 228, 272, 392     # in this shop: its tick, its scroll bar,
-# the open tab, for each tab the chosen entry and a vector of the goods, what is to be bought: its own number, how many
-TABS, GOOD_SIZE, PRICES = 5, 104, 24    # of the goods: the shop's number, their own, the item, how many; 5 times item, count
-STEP, AREA, ROW, IN_VIEW = 140, 144, 38, 8      # in its scroll bar: rows scrolled, corners of the list. Pixels, rows
-ASKED, TO_BUY = 64, 119                 # in a question: what it is about, then its corner and size. 119: buying from this shop
-SPOT = 104                              # in a button: place and size
+# The window behind `Cửa Hàng`, measured on 2026-12-31
+CASH, HUB, BUTTON = b".?AVCINFCityCashShop@@\0", b".?AVCINFShopHub@@\0", b".?AVCINFImageBtn@@\0"
+BOX = b".?AVCINFTextBox@@\0"
+HUB_BUTTON, SPOT = 2600, 104            # in the game's window manager: the button. In a button: place and size
+HUB_NUMBER, CASH_HUB = 9999, 64         # what the city calls the window while it is open, and where the window is in CASH
+SEARCH, OFFERS, SHOWN = 176, 208, 232   # in it: the search box, vector of all it sells, and of those in the list now
+PICKED, TILE, CATEGORY, UNDER_IT, ASKS, MANY, HUB_SIZE = 340, 344, 356, 368, 420, 424, 428    # the chosen one or -1; under
+# the cursor: place in the list, line of the categories (both -1 for none), button; whether it asks to confirm, and how many
+CART, FEWER, MORE, CONFIRM = 3, 12, 13, 15                      # its buttons
+OFFER_SIZE, INFO, PAID, COST, SELLER, OWN, ENTRY = 144, 8, 16, 24, 80, 88, 96        # in what it sells: pointer to the item,
+BY_ITEMS = 3                            # how it is paid (3: with items), how much, and three numbers of its price
+TEXT = 784                              # in a text box: std::string
+PRICES, PRICE_SIZE = 0x10DD470, 104     # in the exe: vector of the prices in items: shop, own number, item, how many, and
+#                                         five times an item and its count
 
-CARD_SHOP, CARD_CITY = 10019, 1051      # the only shop known to sell access cards, and its city
+MIDDLE = {"all": (-332, -207), "search": (-274, -296), "tile": (-57, -181), "cart": (374, 285), "fewer": (-66, 47),
+          "more": (34, 47), "confirm": (-38, 142)}              # pixels from the middle of the game window
+ACROSS, PAGE, TILES = 3, 9, (181.5, 152)                        # tiles in a row and on a page, from one to the next
+WORD = "auto"                                                   # finds the card
+LETTERS, ERASE = {"a": 0x1E, "u": 0x16, "t": 0x14, "o": 0x18}, 0x0E
+
 ACCESS, POINTS, PRICE = 9965201, 9931920, 2     # item numbers of the 3 hour card and of the SP Point; never pays more
 
 NEAR = 80.0                             # metres from the end of the recorded way to the warp shop, at most
 HIGH = 5, 10, 2, 15                     # metres above the ground at which a part of a shop is pointed at
 OPENING = 3.0                           # seconds for the shop to open after the click, and for its list to come
 CLICKS = 3                              # on the entry, until the game shows it as chosen
-TURNS = 60                              # of the wheel
+TURNS = 60                              # of the wheel, or steps in the window behind `Cửa Hàng`
+OPENS = 7                               # tries to open that; every third is Esc, for a window that is in the way
 ARRIVES = 10.0                          # seconds for what was bought to be in the bag
 
 
@@ -69,35 +82,34 @@ class Maps(NamedTuple):
         return (left + right) / 2, top + (bottom - top) * (row + 0.5) / self.rows
 
 
-class Good(NamedTuple):
-    uid: int
-    number: int
+class Offer(NamedTuple):
+    """The access card as it is sold."""
+    index: int                          # among all that is sold
     count: int
     price: tuple                        # ((number of the item, how many), ...)
 
+    def fair(self):
+        return self.count == 1 and len(self.price) == 1 and self.price[0][0] == POINTS and 0 < self.price[0][1] <= PRICE
 
-class Goods(NamedTuple):
-    """The card shop as it is on the screen, in pixels of the game window."""
-    goods: tuple
-    corners: tuple                      # of the list: left, top, right, bottom
-    first: int                          # in view
-    chosen: int                         # or -1
-    tick: tuple
-    basket: tuple                       # (uid, how many) to be bought by the tick
 
-    def spot(self, i, more=False):
-        """Middle of an entry, or of its arrow for one more. None if it is scrolled out of view."""
-        row = i - self.first
-        if not 0 <= row < IN_VIEW:
-            return None
-        left, top = self.corners[:2]
-        return (left + 295, top + ROW * row + 5) if more else (left + 100, top + ROW * row + 15)
+class Hub(NamedTuple):
+    """The window behind `Cửa Hàng`."""
+    card: Optional[Offer]               # None if it is not sold
+    shown: tuple                        # indices of what is in the list now
+    text: str                           # in the search box
+    picked: int                         # index of the chosen one, or -1
+    tile: int                           # under the cursor, or -1
+    category: int                       # the same
+    under: int                          # button under the cursor, or 0
+    asks: bool                          # whether to buy
+    many: int
 
 
 class Shops:
     def __init__(self, mem):
         self.mem = mem
         self._base, self._size = mem.module()
+        self._prices_at, self._searched = self._base + PRICES, False
         self._windows()
 
     def _at(self, address, name):
@@ -107,7 +119,7 @@ class Shops:
         return found
 
     def _windows(self):
-        main = self._at(self._base + MAIN_SLOT, MAIN)
+        main = self._at(slot(self.mem, MAIN_SLOT, MAIN), MAIN)
         return self._at(self._at(main + MAIN_FRAMES, FRAMES) + FRAMES_CITY, CITY)
 
     def _building(self, address):
@@ -128,12 +140,22 @@ class Shops:
 
     def standing(self):
         """[(number of the building, place)] of everything on this map that opens a shop. A shop can have several."""
-        objects = self._vector(self._at(self._base + SCENE_SLOT, SCENE) + OBJECTS, 2000)
-        return [found for found in map(self._building, objects) if found]
+        some = self._vector(self._at(slot(self.mem, SCENE_SLOT, SCENE), SCENE) + OBJECTS, 2000)
+        out, seen, todo = [], set(), list(some)
+        while todo and len(seen) < MOST:
+            address = todo.pop()
+            if address in seen or not is_a(self.mem, self._base, self._size, address, OBJECT):
+                continue
+            seen.add(address)
+            todo += [_pointer(self.mem, address + at) for at in NEIGHBOURS]
+            found = self._building(address)
+            if found:
+                out.append(found)
+        return out
 
     def pointed(self):
         """Number of the building whose shop a click would open now, else None."""
-        found = self._building(_pointer(self.mem, self._at(self._base + PERSON_SLOT, PERSON) + UNDER))
+        found = self._building(_pointer(self.mem, self._at(slot(self.mem, PERSON_SLOT, PERSON), PERSON) + UNDER))
         return found and found[0]
 
     def open(self):
@@ -167,72 +189,104 @@ class Shops:
             raise GameError("The warp shop is not laid out as expected, so nothing in it is clicked.")
         return Maps(tuple(maps), corners, rows, first, chosen)
 
-    def goods(self, number):
-        """The Goods of the shop with this number, or None if it is not open, or its list has not come yet."""
-        shop = next((w for w in tree(self.mem, self._windows() + WINDOWS)
-                     if is_a(self.mem, self._base, self._size, w, EVENT)), None)
-        if not shop or (self.open() or (0,))[0] != number:
+    def button(self):
+        """Middle of the `Cửa Hàng` button in pixels of the game window."""
+        main = self._at(slot(self.mem, MAIN_SLOT, MAIN), MAIN)
+        x, y, wide, high = struct.unpack("<4f", self.mem.read(self._at(main + HUB_BUTTON, BUTTON) + SPOT, 16))
+        if not (x > 100 and y > 100 and 20 < wide < 150 and 20 < high < 150):
+            raise GameError("The shop button is not where it should be, so it is not clicked.")
+        return x + wide / 2, y + high / 2
+
+    def _records(self, at, size, most):
+        """The bytes of a vector of records, or nothing if it cannot be one."""
+        start, end, room = struct.unpack("<3Q", self.mem.read(at, 24))
+        if not _is_address(start) or not start < end <= room or end - start > most * size or (end - start) % size:
+            return b""
+        return self.mem.read(start, end - start)
+
+    def _prices(self):
+        """[(shop, own number, item, count, ((item, count), ...))] of all that is paid with items."""
+        def look(at):
+            try:
+                blob = self._records(at, PRICE_SIZE, 5000)
+            except GameError:
+                return []
+            out = []
+            for i in range(0, len(blob), PRICE_SIZE):
+                shop, own, item, count = struct.unpack_from("<3I4xQ", blob, i)
+                if not (0 < shop < 100000 and own and item and 0 < count < 1 << 31):
+                    return []
+                paid = struct.iter_unpack("<I4xQ", blob[i + 24:i + PRICE_SIZE])
+                out.append((shop, own, item, count, tuple(p for p in paid if p[0])))
+            return out
+
+        found = look(self._prices_at)
+        if not found and not self._searched:            # the game was updated since
+            self._searched = True
+            size = self._size // 8 * 8
+            image = array("Q", b"".join(self.mem.read(self._base + o, min(CHUNK, size - o)) for o in range(0, size, CHUNK)))
+            for i, (start, end) in enumerate(zip(image, image[1:])):
+                if _is_address(start) and start < end and (end - start) % PRICE_SIZE == 0:
+                    found = look(self._base + 8 * i)
+                    if any(item == ACCESS for _, _, item, *_ in found):
+                        self._prices_at = self._base + 8 * i
+                        break
+                    found = []
+        return found
+
+    def hub(self):
+        """The Hub, or None if it is not open, or has nothing to sell yet."""
+        if (self.open() or (0,))[0] != HUB_NUMBER:
             return None
-        blob = self.mem.read(shop, BASKET + 24)
-        tab = struct.unpack_from("<i", blob, TAB)[0]
-        if not 0 <= tab < TABS:
-            raise GameError("The card shop is not laid out as expected, so nothing in it is clicked.")
-        start, end = struct.unpack_from("<2Q", blob, GOODS + 24 * tab)
-        if not _is_address(start) or not 0 < end - start <= 500 * GOOD_SIZE or (end - start) % GOOD_SIZE:
+        cash = next((w for w in tree(self.mem, self._windows() + WINDOWS)
+                     if is_a(self.mem, self._base, self._size, w, CASH)), None)
+        if not cash:
             return None
-        found, goods = self.mem.read(start, end - start), []
-        for at in range(0, len(found), GOOD_SIZE):
-            shop_number, uid, item, count = struct.unpack_from("<3I4xQ", found, at)
-            if shop_number != number:           # still those of another shop
-                return None
-            prices = struct.iter_unpack("<I4xQ", found[at + PRICES:at + GOOD_SIZE])
-            goods.append(Good(uid, item, count, tuple(p for p in prices if p[0])))
-        bar = self.mem.read(self._at(shop + EVENT_ROWS, EVENT_BAR), AREA + 16)
-        first, corners = struct.unpack_from("<i", bar, STEP)[0], struct.unpack_from("<4i", bar, AREA)
-        x, y, wide, high = struct.unpack("<4f", self.mem.read(self._at(shop + TICK, BUTTON) + SPOT, 16))
-        left, top, right, bottom = corners
-        if not 0 <= first < len(goods) or right - left != 309 or bottom - top != 296 \
-                or not (left < x < right and bottom < y < bottom + 200 and 10 < wide < 80 and 10 < high < 80):
-            raise GameError("The card shop is not laid out as expected, so nothing in it is clicked.")
-        chosen = struct.unpack_from("<i", blob, PICKED + 4 * tab)[0]
-        basket = struct.unpack_from("<I12xi", blob, BASKET)
-        return Goods(tuple(goods), corners, first, chosen, (x + wide / 2, y + high / 2), basket)
-
-
-    def question(self):
-        """Where Yes is in the game's question whether to buy, in pixels of its window, or None if it does not ask that."""
-        boxes = self._vector(self._at(self._base + BOXES_SLOT, BOXES) + ASKING, 50)
-        if len(boxes) != 1 or not is_a(self.mem, self._base, self._size, boxes[0], BOX):
+        at = self._at(cash + CASH_HUB, HUB)
+        goods = self._records(at + OFFERS, OFFER_SIZE, 5000)
+        if not goods:
             return None
-        about, x, y, wide, high = struct.unpack("<5i", self.mem.read(boxes[0] + ASKED, 20))
-        if about != TO_BUY:
-            return None
-        if not (100 < wide < 800 and 60 < high < 400 and x > 0 and y > 0):
-            raise GameError("The game's question is not laid out as expected, so it is not answered.")
-        return x + wide // 2 - 30, y + high // 2 + 24
+        cards = {(shop, own, entry): (count, paid) for entry, (shop, own, item, count, paid) in enumerate(self._prices())
+                 if item == ACCESS}
+        card = None
+        for i in range(len(goods) // OFFER_SIZE):
+            def field(o, i=i):
+                return struct.unpack_from("<i", goods, OFFER_SIZE * i + o)[0]
+            known = cards.get((field(SELLER), field(OWN), field(ENTRY))) if field(PAID) == BY_ITEMS else None
+            info = known and struct.unpack_from("<Q", goods, OFFER_SIZE * i + INFO)[0]
+            if known and _is_address(info) and struct.unpack("<I", self.mem.read(info, 4))[0] == ACCESS:
+                offer = Offer(i, *known)
+                if sum(count for _, count in offer.price) != field(COST):
+                    raise GameError("The shop shows another price than its list, so nothing in it is clicked.")
+                if card is None or offer.fair() and not card.fair():
+                    card = offer
+        blob, box = self.mem.read(at, HUB_SIZE), self._at(at + SEARCH, BOX)
+        shown = self._records(at + SHOWN, 4, 5000)
+        length, room = struct.unpack("<2Q", self.mem.read(box + TEXT + 16, 16))
+        if not length <= room < 1000:
+            raise GameError("The search box of the shop is not laid out as expected, so nothing in it is clicked.")
+        text = self.mem.read(box + TEXT if room < 16 else _pointer(self.mem, box + TEXT), length)
+        picked, tile, category, under, asks, many = (struct.unpack_from("<i", blob, o)[0] for o in
+                                                     (PICKED, TILE, CATEGORY, UNDER_IT, ASKS, MANY))
+        if asks not in (0, 1) or not -1 <= picked < len(goods) // OFFER_SIZE or not 0 <= under < 100:
+            raise GameError("The shop window is not laid out as expected, so nothing in it is clicked.")
+        return Hub(card, struct.unpack(f"<{len(shown) // 4}i", shown), text.decode("latin-1").lower(), picked, tile,
+                   category, under, bool(asks), many)
 
 
-class _Visit:
-    """Opens a shop, by clicking only what the game itself says is under the cursor."""
-    name = ""
+class Warp:
+    """Goes to a map with the warp shop, by clicking only what the game itself says is under the cursor.
 
-    def __init__(self, shops, end, now, note):
+    step() gives None while busy, then "done" (now the map should change), "unseen" (no part of the shop can be pointed
+    at from here) or "failed". Raises GameError if the shop cannot be read, and Stopped if it does not go to that map.
+    """
+
+    def __init__(self, shops, target, end, now, note):
         """end: where the way ends, which is at the shop."""
-        self.shops, self.end, self.note = shops, end, note
+        self.shops, self.target, self.end, self.note = shops, target, end, note
         self.due, self.doing, self.before = now + 0.3, self._look, None
         self.wrong, self.spots = set(), None
         self.clicks = self.turns = 0
-
-    def _right(self, opened):
-        """Whether the shop that is open is the one to use."""
-        raise NotImplementedError
-
-    def _may_be(self, number):
-        return number not in self.wrong
-
-    def _choose(self, view, pad, now):
-        """The shop is open."""
-        raise NotImplementedError
 
     def step(self, view, pad, now):
         return None if now < self.due else self.doing(view, pad, now)
@@ -243,11 +297,11 @@ class _Visit:
     def _look(self, view, pad, now):
         """Point at the next part of the nearest shop, unless one is open already."""
         opened = self.shops.open()
-        if opened and self._right(opened):
+        if opened and opened[1]:
             self.until = now + OPENING
             return self._wait(now, 0.0, self._choose)
         if opened:
-            self.note(f"shop {opened[0]} is not the {self.name}, closing it")
+            self.note(f"shop {opened[0]} is not the warp shop, closing it")
             self.wrong.add(opened[0])
             self.spots = None
             pad.tap(ESC)
@@ -256,7 +310,7 @@ class _Visit:
             near = {}
             for number, place in self.shops.standing():
                 far = math.dist(place, self.end)
-                if far <= NEAR and self._may_be(number):
+                if far <= NEAR and number not in self.wrong:
                     near.setdefault(number, []).append((far, place))
             self.spots = [(number, (x, y + more, z)) for number, parts in sorted(near.items(), key=lambda n: min(n[1]))
                           for more in HIGH for _, (x, y, z) in sorted(parts)]
@@ -287,22 +341,6 @@ class _Visit:
     def _opened(self, view, pad, now):
         if self.shops.open() or now > self.until:
             self._wait(now, 0.1, self._look)
-
-
-class Warp(_Visit):
-    """Goes to a map with the warp shop.
-
-    step() gives None while busy, then "done" (now the map should change), "unseen" (no part of the shop can be pointed
-    at from here) or "failed". Raises GameError if the shop cannot be read, and Stopped if it does not go to that map.
-    """
-    name = "warp shop"
-
-    def __init__(self, shops, target, *more):
-        super().__init__(shops, *more)
-        self.target = target
-
-    def _right(self, opened):
-        return opened[1]
 
     def _choose(self, view, pad, now):
         """Scroll until the entry is in view, and click it once."""
@@ -356,105 +394,171 @@ class Warp(_Visit):
         return "done"
 
 
-class Buy(_Visit):
-    """Buys one access card for SP Points in the shop that is open for that. It never pays with anything else.
+class Buy:
+    """Buys one access card for SP Points in the window behind the `Cửa Hàng` button. It never pays with anything else.
 
-    step() gives None while busy, then "bought" (it is in the bag), "unseen" or "failed" (nothing was bought).
-    Raises GameError if something cannot be read, and Stopped if there is no point in trying again. Once the game has been
-    told to buy, it is never told a second time, whatever the bag shows.
+    step() gives None while busy, then "bought" (it is in the bag) or "failed" (nothing was bought), both with the window
+    closed. Raises GameError if something cannot be read, and Stopped if there is no point in trying again. Before each
+    click the game has to say itself that the right thing is under the cursor. Once it has been told to buy (told), it is
+    never told a second time, whatever the bag shows.
     """
-    name = "card shop"
 
-    def __init__(self, shops, bag, *more):
-        super().__init__(shops, *more)
-        self.bag, self.tries, self.asked = bag, 0, 1        # asked: clicks on its question
+    def __init__(self, shops, bag, now, note):
+        self.shops, self.bag, self.note = shops, bag, note
+        self.due, self.doing, self.until = now + 0.3, self._next, now + OPENING
+        self.tries = self.opens = self.closes = self.misses = 0
+        self.told, self.typing, self.before, self.result = False, False, "", None
 
-    def _right(self, opened):
-        return opened[0] == CARD_SHOP
+    def step(self, pad, now):
+        return None if now < self.due else self.doing(pad, now)
 
-    def _may_be(self, number):
-        return number == CARD_SHOP and number not in self.wrong
+    def _wait(self, now, seconds, then):
+        self.due, self.doing = now + seconds, then
 
-    def _click(self, spot, pad, now, then):
-        """Point first and click later: the small arrows miss a click that comes too soon, or is too short."""
+    def _next(self, pad, now):
+        """One step nearer to the question whether to buy exactly one card."""
+        opened = self.shops.open()
+        if not opened:
+            return self._open(pad, now)
+        if opened[0] != HUB_NUMBER:
+            self.note(f"shop {opened[0]} is in the way, closing it")
+            pad.tap(ESC)
+            return self._step(now, 1.0)
+        hub = self.shops.hub()
+        if not hub or not hub.card:
+            if now <= self.until:
+                return self._wait(now, 0.2, self._next)
+            if hub:
+                raise Stopped("The shop does not sell the access card any more.")
+            return self._fail(now, "the list of the shop does not come")
+        if not hub.card.fair():
+            raise Stopped(f"The access card no longer costs {PRICE} SP Points, so none was bought.")
+        cost, points = hub.card.price[0][1], count_of(self.bag.items(), POINTS)
+        if points < cost:
+            raise Stopped(f"There are only {points} SP Points left, and an access card costs {cost}.")
+        card, chosen = hub.card.index, hub.picked == hub.card.index
+        if hub.asks and not chosen:
+            pad.tap(ESC)
+            return self._step(now, 0.6)
+        if hub.asks and hub.many == 1:
+            self.note(f"buying one access card for {cost} of {points} SP Points")
+            return self._click(MIDDLE["confirm"], self._right, pad, now, self._buy)
+        if hub.asks:
+            less = hub.many > 1
+            return self._click(MIDDLE["fewer" if less else "more"], lambda h: h.asks and h.under == (FEWER if less else MORE),
+                               pad, now)
+        if chosen:
+            return self._click(MIDDLE["cart"], lambda h: h.picked == card and h.under == CART, pad, now)
+        if card in hub.shown[:PAGE]:
+            i = hub.shown.index(card)
+            x, y = MIDDLE["tile"]
+            return self._click((x + TILES[0] * (i % ACROSS), y + TILES[1] * (i // ACROSS)),
+                               lambda h: h.tile == i and h.shown[i:i + 1] == (card,), pad, now)
+        if hub.text == WORD:                    # it looks only in what is chosen on the left
+            return self._click(MIDDLE["all"], lambda h: h.category == 0 and not h.asks, pad, now)
+        if not self.typing or self.before == hub.text:          # the last key did nothing
+            self.typing, self.before = True, None
+            return self._click(MIDDLE["search"], lambda h: not h.asks and (h.tile, h.category, h.under) == (-1, -1, 0), pad, now)
+        self.before = hub.text
+        pad.tap(LETTERS[WORD[len(hub.text)]] if WORD.startswith(hub.text) else ERASE)
+        self._step(now, 0.15)
+
+    def _step(self, now, seconds):
+        self.tries += 1
+        if self.tries > TURNS:
+            return self._fail(now, "the shop does not do what it should")
+        self._wait(now, seconds, self._next)
+
+    def _open(self, pad, now):
+        self.opens += 1
+        if self.opens > OPENS:
+            return self._fail(now, "the shop does not open")
+        self.typing, self.until = False, now + 1.2 + OPENING
+        if self.opens % 3 == 0:
+            pad.tap(ESC)
+            return self._wait(now, 1.0, self._next)
+        size, spot = self._size(pad), self.shops.button()
+        self._point((spot[0] - size[0] / 2, spot[1] - size[1] / 2), size, pad)
+        self._wait(now, 0.3, self._press_open)
+
+    def _press_open(self, pad, now):
+        if not self.shops.open():
+            pad.click(*self.spot, 0.09)
+        self._wait(now, 1.2, self._next)
+
+    @staticmethod
+    def _size(pad):
         size = pad.size()
         if not size:
             raise GameError("The game window is not in front any more.")
-        self.spot = spot[0] / size[0], spot[1] / size[1]
+        return size
+
+    def _point(self, place, size, pad):
+        """place: pixels from the middle of the game window."""
+        self.spot = 0.5 + place[0] / size[0], 0.5 + place[1] / size[1]
         if not (0 < self.spot[0] < 1 and 0 < self.spot[1] < 1):
-            raise Stopped("The card shop sticks out of the game window. Make the window larger.")
-        self._point(pad)
-        self.then = then
-        self._wait(now, 0.3, self._press)
+            raise Stopped("The shop sticks out of the game window. Make the window larger.")
+        pad.cursor(2 * self.spot[0] - 1, 2 * self.spot[1] - 1)
 
-    def _press(self, view, pad, now):
-        pad.click(*self.spot, 0.09)
-        self._wait(now, 0.5, self.then)
-
-    def _choose(self, view, pad, now):
-        """One step nearer to exactly one card in the basket, then the tick."""
-        goods = self.shops.goods(CARD_SHOP)
-        if not goods or goods != self.before:   # seen twice the same, so the list is complete and does not move
-            self.before = goods
-            if now > self.until:
-                self.note("the list of the card shop does not come" if not goods else "the card shop keeps changing")
-                return "failed"
-            return self._wait(now, 0.15, self._choose)
-        entry = next((i for i, g in enumerate(goods.goods) if g.number == ACCESS), None)
-        if entry is None:
-            raise Stopped("The card shop does not sell the access card any more.")
-        good, items = goods.goods[entry], self.bag.items()
-        if [number for number, _ in good.price] != [POINTS] or good.price[0][1] > PRICE or good.count != 1:
-            raise Stopped(f"The access card no longer costs {PRICE} SP Points, so none was bought.")
-        if count_of(items, POINTS) < good.price[0][1]:
-            raise Stopped(f"There are only {count_of(items, POINTS)} SP Points left, and an access card costs {good.price[0][1]}.")
+    def _click(self, place, right, pad, now, press=None):
+        """Point now, and click a little later if right(hub) is true then."""
         self.tries += 1
-        self.until = now + OPENING
-        spot = goods.spot(entry)
         if self.tries > TURNS:
-            self.note(f"the card shop does not do what it should: {goods.chosen}, {goods.basket}")
-            return "failed"
-        if spot is None:
-            size = pad.size() or (1008, 729)
-            left, top, right, bottom = goods.corners
-            self.spot = (left + right) / 2 / size[0], (top + bottom) / 2 / size[1]
-            self._point(pad)
-            pad.wheel(1 if entry < goods.first else -1)
-            return self._wait(now, 0.2, self._choose)
-        if goods.chosen != entry:
-            return self._click(spot, pad, now, self._choose)
-        if goods.basket == (good.uid, 1):
-            self.had = count_of(items, ACCESS)
-            self.note(f"one access card in the basket, for {good.price[0][1]} of {count_of(items, POINTS)} SP Points")
-            return self._click(goods.tick, pad, now, self._ask)
-        if goods.basket[1]:                     # not what was wanted, so close it and begin again
-            self.note(f"the basket holds {goods.basket}, closing the shop")
-            return "failed"
-        self._click(goods.spot(entry, True), pad, now, self._choose)
+            return self._fail(now, "the shop does not do what it should")
+        self._point(place, self._size(pad), pad)
+        self.right = right
+        self._wait(now, 0.3, press or self._press)
 
-    def _ask(self, view, pad, now):
-        """The game asks whether to buy. Nothing is bought before that."""
-        yes, goods = self.shops.question(), self.shops.goods(CARD_SHOP)
-        if yes is None:
-            if now > self.until:
-                self.note("the game does not ask whether to buy")
-                return "failed"
-            return self._wait(now, 0.2, self._ask)
-        if not goods or goods != self.before:
-            self.note("the card shop has changed meanwhile")
-            return "failed"
-        self.until = now + ARRIVES
-        self._click(yes, pad, now, self._arrive)
+    def _over(self, pad, now):
+        """Whether the right thing is under the cursor."""
+        hub = self.shops.hub()
+        if hub and self.right(hub):
+            return True
+        self.misses += 1
+        if self.misses >= CLICKS:
+            self._fail(now, f"not the right thing under the cursor in the shop: {hub and hub[3:]}")
+        else:
+            pad.cursor(0, -0.95)                # the game looks under the cursor only when it moves
+            self._wait(now, 0.3, self._next)
+        return False
 
-    def _arrive(self, view, pad, now):
+    def _press(self, pad, now):
+        if self._over(pad, now):
+            pad.click(*self.spot, 0.09)
+            self._wait(now, 0.5, self._next)
+
+    @staticmethod
+    def _right(hub):
+        """The game asks whether to buy exactly one access card for the right price, and the cursor is on yes."""
+        return bool(hub.asks and hub.under == CONFIRM and hub.many == 1 and hub.card and hub.card.fair()
+                    and hub.picked == hub.card.index)
+
+    def _buy(self, pad, now):
+        if self._over(pad, now):
+            self.had = count_of(self.bag.items(), ACCESS)
+            pad.click(*self.spot, 0.09)
+            self.told, self.until = True, now + ARRIVES
+            self._wait(now, 0.3, self._arrive)
+
+    def _arrive(self, pad, now):
         items = self.bag.items()
         if count_of(items, ACCESS) > self.had:
             self.note(f"bought an access card, {count_of(items, POINTS)} SP Points left")
-            return "bought"
-        yes = self.shops.question()
-        if yes and self.asked < CLICKS:         # it is still asking, so it has not been told yet
-            self.asked += 1
-            return self._click(yes, pad, now, self._arrive)
+            self.result = "bought"
+            return self._wait(now, 0.5, self._close)
         if now > self.until:
             raise Stopped("The game was told to buy an access card, but none is in the bag. Look at it before you start again.")
         self._wait(now, 0.3, self._arrive)
+
+    def _fail(self, now, why):
+        self.note(why)
+        self.result = "failed"
+        self._wait(now, 0.0, self._close)
+
+    def _close(self, pad, now):
+        """Esc leaves the search box, the question and the window one after the other."""
+        if self.closes >= OPENS or not self.shops.open():
+            return self.result
+        self.closes += 1
+        pad.tap(ESC)
+        self._wait(now, 0.6, self._close)

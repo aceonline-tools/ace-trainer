@@ -5,8 +5,10 @@ Flies your gear back to the training spot along a route you recorded. Windows, 6
     pip install PySide6
     python run.py
 
-First time: the Setup tab shows the steps one by one. Your character ID and one route are needed; the city trips are
-only for access cards. After that, only the Train tab and one button.
+Or without Python: run `build.bat` once on a Windows PC that has it, then start `dist\AceTrainer.exe`. That one file can be
+copied to another PC. A guide in Vietnamese: `HUONG_DAN.md`.
+
+First time: the Setup tab shows the steps one by one. Your character ID and one route are needed. After that, only the Train tab and one button.
 
 | Key | What it does |
 | --- | --- |
@@ -74,7 +76,9 @@ words. "Off" hides all of it. It does not dodge. Normal bullets are not shown.
 In the city it never clicks right of the middle at the height where the game shows its check-in message, as that has a
 button that spends DP.
 
-City trips: record one in each city. More trips from other arrival places make it surer.
+City trips: not needed since 0.13.0. The app knows the way in both cities as they are since the game's update of 2026-12-30:
+from the places of arrival to the warp shop. A trip recorded with F7 is used as well, which
+helps where the character gets stuck. Trips recorded in the old city are ignored.
 
 At the warp shop it points at a part of the shop, checks in the game's memory that the cursor is really on it, clicks, and
 waits until the shop is open. It finds the training map in the list by its number, scrolls to it if needed, clicks it once,
@@ -87,12 +91,13 @@ are left. It knows them by name ("Vào Map Cho Phép Auto", any duration). It op
 double-clicks it and checks that the card is gone. If the double click changed another item instead, it stops at once.
 The whole bag window must be inside the game window. Of the other game windows it sees only the shops.
 
-"Buy one when the bag has none" is off at first. Then, only when there is no card in the bag and none in use, the app walks
-to the Killmark Shop (upstairs, next to the leaderboard) and buys one 3 hour card for 2 SP Points. It reads the list, the price
-and the basket from the game's memory: it presses the tick only with exactly one card in the basket, says Yes only to the
-question that follows, and then waits for the card to be in the bag. It never pays a higher price or with anything else, and
-once the game has been told to buy, it does not try a second time: if no card comes, it stops and beeps. With fewer than 2 SP
-Points it stops as well. It knows the way only in city 1051.
+"Buy one when the bag has none" is off at first. Then, only when there is no card in the bag and none in use, the app opens
+the shop behind the game's `Cửa Hàng` button (bottom right), without walking anywhere, types "auto" in its search box and
+buys one 3 hour card for 2 SP Points. The item, its price, what it is paid with and how many are read from the game's
+memory, and before each click the game itself has to report the right button or tile under the cursor. So it confirms only
+exactly one card for at most 2 SP Points, never DP or anything else. Once the game has been told to buy, it does not try a
+second time: if no card comes, it stops and beeps. With fewer than 2 SP Points it stops as well. Tried live up to the last
+click, which confirms the purchase; only with the game window at 1008 x 729.
 
 In the city it uses the game's own camera controls: the wheel to move the camera back after arriving, and the right
 mouse button to look down from above while walking, so that less hides the ground, to turn the camera towards the way when
@@ -109,4 +114,6 @@ Routes, trips and settings are in `%APPDATA%\AceTrainer`. "Copy report" copies w
 Tests: `python -m unittest tests.test_route tests.test_flight tests.test_game tests.test_worker tests.test_return
 tests.test_city tests.test_farm tests.test_shop tests.test_bag tests.test_threats tests.test_window tests.test_zoom`
 
-All measured addresses and offsets of the client: `data/skyclient_dx11_addresses.json`. The app does not use this file.
+All measured addresses and offsets of the client: `data/skyclient_dx11_addresses.json`. The app does not use this file. If an
+update of the game moves the addresses in the exe, the app finds them again by the class names. If it changes the inside of an
+object, that has to be measured again.

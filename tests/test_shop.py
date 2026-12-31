@@ -15,8 +15,8 @@ SNOWBOUND = "372300005e1c00005c67536e6f77626f756e645c67205c795b4243555d5c7900".l
 AUTO = "33230000221c00005c7943686f20506865ec70204175746f5c7900".ljust(96, "0") + "a0860100"
 
 
-KILLMARK = "23270000" + "4b696c6c6d61726b2053686f70".ljust(80, "0") + "1f001b04"
-GOODS = ((9961734, 7000681, 25), (7043961, 7000681, 300), (shop.ACCESS, shop.POINTS, 2))        # item, paid with, how many
+OPEN = "0f270000" + "0" * 88            # the building record while the window behind `Cửa Hàng` is open: number 9999
+SOLD = ((9961734, 7000681, 25), (7043961, 7000681, 300), (shop.ACCESS, shop.POINTS, 2))        # item, paid with, how many
 
 
 class City(Client):
@@ -27,7 +27,7 @@ class City(Client):
         for i, name in enumerate((shop.SCENE, shop.PERSON, shop.FRAMES, shop.CITY, shop.OBJECT, shop.WARP, shop.BAR)):
             self.vt[name] = self._class(name, 0x7000 + 0x400 * i)
         for name, size in ((MAIN, 0x100), (shop.FRAMES, 0x200), (shop.CITY, 0x200), (shop.SCENE, 0x500),
-                           (shop.PERSON, 0x900), (shop.WARP, 0x200), (shop.BAR, 0x100)):
+                           (shop.PERSON, 0xA00), (shop.WARP, 0x200), (shop.BAR, 0x100)):
             at[name] = self.object(name, size)
         self.at = at
         self.slots = {MAIN_SLOT: at[MAIN], shop.SCENE_SLOT: at[shop.SCENE], shop.PERSON_SLOT: at[shop.PERSON]}
@@ -38,7 +38,10 @@ class City(Client):
         self.put(at[shop.BAR] + 124, "<4i", 8, 21, 0, 0)
         self.put(at[shop.BAR] + 160, "<i", 1)
         self.parts = [self.part(9, 9008, (1190, 375, 5635)), self.part(9, 9307, (635, 338, 5081)), self.part(3, 1, (0, 0, 0))]
-        self.vector(at[shop.SCENE] + 896, self.parts + [HEAP + 0x5000])
+        self.vector(at[shop.SCENE] + 896, [HEAP + 0x5000, self.parts[1]])
+        for a, b in zip(self.parts, self.parts[1:]):            # only the middle one is in the list; it leads to the others
+            self.put(a + 8, "<Q", b)
+            self.put(b + 16, "<Q", a)
         self.vector(at[shop.WARP] + 432, [self.blob(SNOWBOUND), self.blob(AUTO)])
 
     def object(self, name, size):
@@ -53,10 +56,10 @@ class City(Client):
         return address
 
     def part(self, kind, building, place):
-        address = self.object(shop.OBJECT, 512)
+        address = self.object(shop.OBJECT, 624)
         self.put(address + 80, "<3f", *place)
-        self.put(address + 449, "<B", kind)
-        self.put(address + 452, "<H", building)
+        self.put(address + 513, "<B", kind)
+        self.put(address + 516, "<H", building)
         return address
 
     def vector(self, at, values):
@@ -77,90 +80,135 @@ class City(Client):
         return super().read(address, size)
 
 
-class CardShop(City):
-    """As it was with one card in the basket and the question open."""
+class CashShop(City):
+    """The window behind `Cửa Hàng` as it was with the card chosen: 2 goods for DP, then 3 for items."""
 
     def __init__(self):
         super().__init__()
-        for i, name in enumerate((shop.EVENT, shop.EVENT_BAR, shop.BUTTON, shop.BOXES, shop.BOX)):
+        for i, name in enumerate((shop.CASH, shop.HUB, shop.BUTTON, shop.BOX)):
             self.vt[name] = self._class(name, 0x9000 + 0x400 * i)
-        s, bar, tick, boxes, self.box = (self.object(n, size) for n, size in (
-            (shop.EVENT, 0x200), (shop.EVENT_BAR, 0x100), (shop.BUTTON, 0x100), (shop.BOXES, 0x200), (shop.BOX, 0x100)))
-        self.shop, self.bar, self.boxes = s, bar, boxes
-        self.slots[shop.BOXES_SLOT] = boxes
-        self.vector(boxes + 232, [self.box])
-        self.put(self.box + 64, "<5i", 119, 368, 313, 272, 102)
-        self.put(tick + 104, "<4f", 835, 515, 38, 38)
-        self.put(bar + 140, "<5i", 0, 601, 166, 910, 462)
-        self.put(s + 112, "<Q", tick)
-        self.put(s + 200, "<Q", bar)
-        self.put(s + 224, "<6i", 3, -1, -1, -1, 2, -1)
-        self.sells(10019)
-        self.put(s + 392, "<IIQi", 9, 0, shop.ACCESS, 1)
+        # the game's window manager of this fake is too short for the button, so it gets a longer one
+        main = self.object(MAIN, 0xB00)
+        self.put(main + 32, "<Q", self.at[shop.FRAMES])
+        self.slots[MAIN_SLOT] = main
+        cash, self.hub, self.button, self.box = (self.object(n, size) for n, size in (
+            (shop.CASH, 0x100), (shop.HUB, 0x300), (shop.BUTTON, 0x100), (shop.BOX, 0x400)))
+        self.put(main + 2600, "<Q", self.button)
+        self.put(self.button + 104, "<4f", 908, 688, 55, 51)
+        self.put(cash + 64, "<Q", self.hub)
+        self.put(self.hub + 176, "<Q", self.box)
+        self.put(self.box + 784, "<16s2Q", b"auto", 4, 15)
+        self.put(self.hub + 340, "<5i", 4, -1, 0, 0, -1)
+        self.put(self.hub + 368, "<i", 3)
+        self.put(self.hub + 420, "<2i", 0, 1)
+        self.offers = self.room(144 * 5)
+        self.put(self.hub + 208, "<3Q", *[self.offers + n for n in (0, 720, 900)])
+        for i in range(2):
+            self.offer(i, 7043962 + i, 0, 50, 0, 0, 0)
+        self.prices = self.room(104 * len(SOLD))
+        for i, (item, paid, count) in enumerate(SOLD):
+            self.put(self.prices + 104 * i, "<IIQQQQ", 10019, 7 + i, item, 1, paid, count)
+            self.offer(2 + i, item, 3, count, 10019, 7 + i, i)
+        self.price_list = struct.pack("<3Q", *[self.prices + n for n in (0, 104 * len(SOLD), 104 * len(SOLD))])
+        self.shows([4])
         head, node, city = self.room(64), self.room(64), self.at[shop.CITY]
         self.put(head, "<3QH", node, node, node, 0x101)
-        self.put(node, "<3QHxxxxxxQQ", head, head, head, 1, 31, s)
+        self.put(node, "<3QHxxxxxxQQ", head, head, head, 1, 0, cash)
         self.put(city + 64, "<2Q", head, 1)
-        self.put(city + 248, "<Q", self.blob(KILLMARK))
+        self.put(city + 248, "<Q", self.blob(OPEN))
 
-    def sells(self, number):
-        start = self.room(104 * len(GOODS))
-        for i, (item, paid, count) in enumerate(GOODS):
-            self.put(start + 104 * i, "<IIQQQQ", number, 7 + i, item, 1, paid, count)
-        self.put(self.shop + 272 + 24 * 3, "<3Q", start, start + 104 * len(GOODS), start + 104 * len(GOODS))
+    def offer(self, i, item, paid, cost, seller, own, entry):
+        info = self.room(64)
+        self.put(info, "<I", item)
+        for at, layout, value in ((8, "<Q", info), (16, "<i", paid), (24, "<i", cost), (80, "<i", seller), (88, "<i", own), (96, "<i", entry)):
+            self.put(self.offers + 144 * i + at, layout, value)
+
+    def shows(self, indices):
+        start = self.room(64)
+        self.put(start, f"<{len(indices)}i", *indices)
+        self.put(self.hub + 232, "<3Q", start, start + 4 * len(indices), start + 4 * len(indices))
+
+    def read(self, address, size):
+        if address - BASE == shop.PRICES:
+            return self.price_list[:size]
+        return super().read(address, size)
 
 
 class ShopsTest(unittest.TestCase):
-    def test_the_card_shop(self):
-        city = CardShop()
+    def test_the_window_behind_the_button(self):
+        city = CashShop()
         shops = Shops(city)
-        self.assertEqual(shops.open(), (10019, False))
-        goods = shops.goods(10019)
-        self.assertEqual(goods.goods[2], (9, shop.ACCESS, 1, ((shop.POINTS, 2),)))
-        self.assertEqual((len(goods.goods), goods.first, goods.chosen, goods.basket), (3, 0, 2, (9, 1)))
-        self.assertEqual((goods.tick, goods.spot(2), goods.spot(2, True)), ((854, 534), (701, 257), (896, 247)))    # clicked live
-        self.assertIsNone(goods._replace(first=3).spot(2))
-        self.assertEqual(shops.question(), (474, 388))
+        self.assertEqual((shops.open(), shops.button()), ((9999, False), (935.5, 713.5)))
+        card = (4, 1, ((shop.POINTS, 2),))
+        self.assertEqual(shops.hub(), (card, (4,), "auto", 4, -1, -1, 3, False, 1))
+        self.assertTrue(shops.hub().card.fair())
+        city.shows([])
+        city.put(city.hub + 420, "<2i", 1, 3)
+        far = city.room(64)
+        city.put(far, "<20s", b"something longer Auto")
+        city.put(city.box + 784, "<Q8x2Q", far, 20, 31)
+        self.assertEqual(shops.hub()[1:3] + shops.hub()[7:], ((), "something longer aut", True, 3))
 
-    def test_the_card_shop_is_not_ready(self):
-        city = CardShop()
+    def test_it_is_not_open_or_not_ready(self):
+        self.assertIsNone(Shops(City()).hub())
+        city = CashShop()
         shops = Shops(city)
-        self.assertIsNone(shops.goods(10000))           # another shop of that kind uses the same window
-        city.sells(10000)
-        self.assertIsNone(shops.goods(10019))           # its goods are still in it
-        city.put(city.shop + 272 + 24 * 3, "<3Q", 0, 0, 0)
-        self.assertIsNone(shops.goods(10019))
-        self.assertIsNone(Shops(City()).goods(10019))
+        city.put(city.hub + 208, "<3Q", 0, 0, 0)
+        self.assertIsNone(shops.hub())
+        city.put(city.at[shop.CITY] + 248, "<Q", 0)
+        self.assertEqual((shops.open(), shops.hub()), (None, None))
 
-    def test_only_the_question_whether_to_buy_is_answered(self):
-        city = CardShop()
+    def test_the_card_is_told_by_its_numbers(self):
+        for at, value in ((16, 0), (80, 10000), (88, 8), (96, 1)):
+            with self.subTest(at):
+                city = CashShop()
+                city.put(city.offers + 144 * 4 + at, "<i", value)
+                self.assertIsNone(Shops(city).hub().card)
+        city = CashShop()
+        city.put(struct.unpack_from("<Q", city.heap, city.offers + 144 * 4 + 8 - HEAP)[0], "<I", 7043961)
+        self.assertIsNone(Shops(city).hub().card)
+
+    def test_only_two_sp_points_are_fair(self):
+        for count, price, fair in ((1, ((shop.POINTS, 2),), True), (1, ((shop.POINTS, 1),), True), (1, ((shop.POINTS, 3),), False),
+                                   (1, ((shop.POINTS, 0),), False), (2, ((shop.POINTS, 2),), False), (1, (), False),
+                                   (1, ((7000681, 2),), False), (1, ((shop.POINTS, 2), (7000681, 1)), False)):
+            self.assertEqual(shop.Offer(4, count, price).fair(), fair)
+
+    def test_the_price_shown_is_the_one_in_the_list(self):
+        city = CashShop()
+        city.put(city.offers + 144 * 4 + 24, "<i", 3)
+        with self.assertRaisesRegex(GameError, "another price"):
+            Shops(city).hub()
+
+    def test_the_list_of_prices_after_an_update(self):
+        city = CashShop()
+        found, city.price_list = city.price_list, bytes(24)
         shops = Shops(city)
-        city.put(city.box + 64, "<i", 120)
-        self.assertIsNone(shops.question())
-        city.put(city.box + 64, "<i", 119)
-        city.vector(city.boxes + 232, [city.box, city.box])
-        self.assertIsNone(shops.question())
-        city.put(city.boxes + 232, "<3Q", 0, 0, 0)
-        self.assertIsNone(shops.question())
+        self.assertIsNone(shops.hub().card)
+        city.image[0x4E08:0x4E08 + 24] = found
+        self.assertIsNone(shops.hub().card)             # it is looked for only once
+        self.assertEqual(Shops(city).hub().card.index, 4)
 
-    def test_another_layout_of_the_card_shop_is_refused(self):
-        for at, kind, values in ((city_at, "<4i", v) for city_at, v in ((144, (0, 0, 0, 0)), (144, (601, 166, 910, 500)))):
-            city = CardShop()
-            city.put(city.bar + at, kind, *values)
-            with self.assertRaisesRegex(GameError, "card shop is not laid out"):
-                Shops(city).goods(10019)
-        city = CardShop()
-        city.put(city.box + 68, "<4i", 0, 0, 0, 0)
-        with self.assertRaisesRegex(GameError, "question is not laid out"):
-            Shops(city).question()
+    def test_another_layout_of_the_window_is_refused(self):
+        for where, at, layout, values in (("hub", 420, "<i", (7,)), ("hub", 340, "<i", (5000,)), ("hub", 368, "<i", (-3,)),
+                                          ("box", 800, "<2Q", (900, 15))):
+            with self.subTest(at):
+                city = CashShop()
+                city.put(getattr(city, where) + at, layout, *values)
+                with self.assertRaisesRegex(GameError, "not laid out"):
+                    Shops(city).hub()
+        city = CashShop()
+        city.put(city.button + 104, "<4f", 0, 0, 0, 0)
+        with self.assertRaisesRegex(GameError, "shop button"):
+            Shops(city).button()
 
     def test_what_stands_there_and_is_pointed_at(self):
         city = City()
         shops = Shops(city)
-        self.assertEqual(shops.standing(), [(9008, (1190, 375, 5635)), (9307, (635, 338, 5081))])
+        self.assertEqual(sorted(shops.standing()), [(9008, (1190, 375, 5635)), (9307, (635, 338, 5081))])
         self.assertIsNone(shops.pointed())
         for part, number in zip(city.parts, (9008, 9307, None)):
-            city.put(city.at[shop.PERSON] + 2176, "<Q", part)
+            city.put(city.at[shop.PERSON] + shop.UNDER, "<Q", part)
             self.assertEqual(shops.pointed(), number)
 
     def test_the_list(self):

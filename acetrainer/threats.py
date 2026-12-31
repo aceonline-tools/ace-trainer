@@ -11,10 +11,10 @@ import struct
 from collections import deque
 from typing import NamedTuple, Optional
 
-from acetrainer.game import POS as BODY_POS, GameError, _is_address, _pointer, is_a
+from acetrainer.game import POS as BODY_POS, GameError, _is_address, _pointer, is_a, slot
 from acetrainer.pilot import dot, off_by, unit
 
-SCENE_NAME, SCENE_SLOT = b".?AVCSceneData@@\0", 0x10268F8
+SCENE_NAME, SCENE_SLOT = b".?AVCSceneData@@\0", 0x11045E8
 LIST_NAME = b".?AVCWeapon@@\0"
 MISSILES = (b".?AVCWeaponMissileData@@\0", b".?AVCWeaponRocketData@@\0")
 ATTACKERS = (b".?AVCMonsterData@@\0", b".?AVCEnemyData@@\0")
@@ -79,7 +79,7 @@ class Threats:
         self.mem, self.ship, self._known = mem, ship, {}
         self._base, self._size = mem.module()
         self._own, self._speeds = _Speed(), {}
-        self.scene = _pointer(mem, self._base + SCENE_SLOT)
+        self.scene = _pointer(mem, slot(mem, SCENE_SLOT, SCENE_NAME))
         if not self._is(self.scene, SCENE_NAME):
             raise GameError("The game's scene is not at its known place.")
         for i, p in enumerate(struct.unpack(f"<{SCENE // 8}Q", mem.read(self.scene, SCENE))):

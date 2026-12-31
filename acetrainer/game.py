@@ -1,8 +1,8 @@
 """Finds the player's ship in the running game and reads it. Read-only: the game is opened without write rights.
 
-The exe keeps a pointer to the ship. If a game update moves that pointer, the ship is found by its C++ class
-name (RTTI): name -> type descriptor -> object locator -> vtable -> object.
-Field places were measured on the live 64-bit client on 2026-12-29.
+The exe keeps a pointer to the ship and to the other things that are read. If a game update moves these pointers, they
+are found by the C++ class name (RTTI): name -> type descriptor -> object locator -> vtable -> object.
+Field places were measured on the live 64-bit client on 2026-12-29, and still fit the client of 2026-12-30.
 """
 from __future__ import annotations
 
@@ -11,6 +11,7 @@ import math
 import struct
 import subprocess
 import sys
+import time
 from array import array
 
 from acetrainer.state import State
@@ -20,8 +21,8 @@ PROCESS = "SkyClient.exe"
 CLASS_NAME = b".?AVCShuttleChild@@\0"
 ANTI_CHEAT = ("EasyAntiCheat", "EasyAntiCheat_EOS", "BEService", "xhunter1", "vgc")
 CAMERA_NAME = b".?AVCCamera@@\0"
-SHIP_SLOT = 0x1026A40                   # in the exe: pointer to the ship
-CAMERA_SLOT = 0x1026908                 # and to the camera
+SHIP_SLOT = 0x1104728                   # in the exe: pointer to the ship
+CAMERA_SLOT = 0x11045F8                 # and to the camera
 VIEW, SCALES, BACK = 80, 224, 284       # in the camera: view matrix, projection matrix, its last number
 POS, UP, DIR, PHASE = 48, 72, 84, 216   # in the ship
 LANDED = 5                              # the PHASE while walking in a city
@@ -30,6 +31,7 @@ HP_MAX, HP, MAP = 144, 148, 172         # counted from the character ID
 INFO = 176
 OBJECT = 0x6000
 CHUNK = 4 << 20
+LOOK_AGAIN = 5.0                        # seconds until a pointer that was not found is looked for again
 
 
 class GameError(Exception):
@@ -107,6 +109,25 @@ def find_objects(mem, name=CLASS_NAME, slot=SHIP_SLOT):
             for pattern in starts:
                 found += [start + off + i for i in find_all(blob, pattern, 8)]
     yield found
+
+
+def slot(mem, known, name):
+    """Address of the exe's pointer to its one object of this class. known: where it was in the client last measured."""
+    base, size = mem.module()
+    # With the ship in its place it is that client, and then an empty place only means that there is no such object now.
+    if any(is_a(mem, base, size, _pointer(mem, base + at), of) for at, of in ((known, name), (SHIP_SLOT, CLASS_NAME))):
+        return base + known
+    found = mem.__dict__.setdefault("slots", {})
+    at, again = found.get(name, (None, 0.0))
+    if not at and time.monotonic() >= again:
+        image = b"".join(mem.read(base + o, min(CHUNK, size - o)) for o in range(0, size, CHUNK))
+        starts = {struct.pack("<Q", v) for v in find_vtables(image, base, name)}
+        for i, p in enumerate(array("Q", image[:len(image) // 8 * 8])):
+            if starts and _is_address(p) and not base <= p < base + size and mem.read(p, 8) in starts:
+                at = base + 8 * i
+                break
+        found[name] = at, time.monotonic() + LOOK_AGAIN
+    return at or base + known
 
 
 def _vector(blob, at):
@@ -187,7 +208,7 @@ class Camera:
         """quick: look only at its known place, because searching takes seconds."""
         self.mem = mem
         base, size = mem.module()
-        if quick and not is_a(mem, base, size, _pointer(mem, base + CAMERA_SLOT), CAMERA_NAME):
+        if quick and not is_a(mem, base, size, _pointer(mem, slot(mem, CAMERA_SLOT, CAMERA_NAME)), CAMERA_NAME):
             raise GameError("The game's camera is not at its known place.")
         for cameras in find_objects(mem, CAMERA_NAME, CAMERA_SLOT):
             for address in cameras:
@@ -214,7 +235,8 @@ def connect(ident):
     if len(pids) > 1:
         raise GameError(f"{len(pids)} games are running. Close all but one.")
     for name in ANTI_CHEAT:
-        query = subprocess.run(["sc", "query", name], capture_output=True, text=True, errors="replace",
+        query = subprocess.run(["sc", "query", name], stdin=subprocess.DEVNULL,      # the exe has no console to inherit
+                               capture_output=True, text=True, errors="replace",
                                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
         if "RUNNING" in query.stdout:
             raise AntiCheatActive(f"Off, because the anti-cheat service {name} is running.")

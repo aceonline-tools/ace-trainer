@@ -1,0 +1,137 @@
+# Hướng dẫn sử dụng AceTrainer
+
+Dành cho bản 0.14.1. AceTrainer tự bay A-gear tới điểm train, hạ cánh và bắn quái. Nếu gear chết, app tự hồi sinh và bay
+lại. Khi hết giờ thẻ vào map, app tự dùng thẻ mới (hoặc mua thẻ) rồi quay lại map train.
+
+> **Lưu ý:** chỉ farm ở map server cho phép auto, tức map "Cho Phép Auto" (9011), cần thẻ `Vé Vào Map Cho Phép Auto`.
+> Nhiều server cấm bot. Nếu game báo lỗi hoặc cảnh báo, hãy dừng app và bỏ tick **Land and fire**.
+
+## Phím tắt
+
+| Phím | Tác dụng |
+| --- | --- |
+| **Home** | Bắt đầu |
+| **End** | Dừng tất cả |
+| **F8** | Bắt đầu ghi đường bay, bấm lần nữa để lưu |
+| **F7** | Ghi đường đi trong thành phố (chỉ khi app bị kẹt), bấm lần nữa để hủy |
+
+Home, F7 và F8 chỉ có tác dụng khi cửa sổ game đang ở phía trước. End lúc nào cũng dùng được.
+
+## 1. Mở app
+
+1. Mở game và vào nhân vật. Chỉ mở **một** game. Để game ở chế độ cửa sổ hoặc không viền.
+2. Mở `C:\Games\SkyFighter\RE\AceTrainer\dist\AceTrainer.exe`. Lần đầu mở có thể mất vài giây.
+
+File exe chạy một mình, không cần cài Python, và chép sang máy khác được. File chưa có chữ ký số nên Windows có thể hiện
+cảnh báo khi mở lần đầu. Nếu game chạy bằng quyền Administrator thì bấm chuột phải vào file, chọn **Run as administrator**.
+
+Cách khác, nếu máy có Python: mở PowerShell rồi gõ `cd C:\Games\SkyFighter\RE\AceTrainer`, sau đó `python run.py`. Nếu thiếu PySide6
+thì chạy `pip install PySide6` một lần trước đó.
+
+## 2. Cài đặt lần đầu (tab Setup)
+
+Mỗi bước chỉ làm một lần. Bước xong sẽ có dấu ✓.
+
+### Bước 1: Character ID
+
+Nhập mã nhân vật (dãy số, không phải tên) rồi bấm Enter. Đúng thì bên phải hiện **Connected**.
+
+### Bước 2: Route to your spot (đường bay tới điểm train)
+
+1. Vào map train, đứng ở chỗ gear hồi sinh.
+2. Bấm **F8**, tự bay tới điểm train, rồi bấm **F8** lần nữa.
+
+Cách chọn điểm train:
+
+- Chọn chỗ trống, bằng phẳng, nhiều quái. Tránh vách đá vì đạn sẽ bị chặn.
+- Bên dưới điểm cuối phải là mặt đất mà gear hạ cánh được.
+- Khi ghi, đừng chạm rìa map, đừng đổi map và đừng để chết, vì bản ghi sẽ bị bỏ. Đường bay phải dài ít nhất 500 m.
+
+### Bước 3 và 4: Trip through city 1051 / 1052
+
+**Không cần làm.** Từ bản 0.13.0, app tự biết đường trong cả hai thành phố mới (sau bản cập nhật game ngày 30/12/2026).
+Đường ghi ở thành phố cũ sẽ bị bỏ qua.
+
+Chỉ khi app bị kẹt trong thành phố thì mới ghi thêm một đường: vừa tới thành phố, bấm **F7**, rồi tự quay lại map train như
+bình thường. Vào tới map train là app tự lưu.
+
+## 3. Chọn cách farm (tab Train)
+
+| Mục | Ý nghĩa | Nên chọn |
+| --- | --- | --- |
+| **Route** | Đường bay tới điểm train | Đường vừa ghi |
+| **Land and fire (A-gear)** | Tới nơi thì hạ cánh và tự bắn. **Mặc định tắt** | Tick |
+| **Left button / Right button** | Vũ khí cho chuột trái và chuột phải. Chọn vũ khí trong túi thì app tự thay sau khi hạ cánh | Vũ khí đang đeo |
+| **Use** | `Tấn Công Toàn Diện`, `Chống VK cao cấp`, `Hộp Đạn` | Tick cả ba |
+| **Pet** | Tự bật hai ô của PET: Auto skills, Auto supplies | Tick cả hai |
+| **Zoom out to** | Độ xa của camera khi farm | 1,000,000 m |
+| **Use the next one when the time runs out** | Hết giờ thì tự dùng thẻ tiếp theo | Tick |
+| **Buy one when the bag has none** | Túi hết thẻ thì tự mua. **Mặc định tắt** | Tick nếu muốn chạy lâu |
+| **Stop after** | Dừng sau số lần chết liên tiếp này. Farm được 5 phút thì đếm lại từ đầu | 3 |
+| **Status on the game** | Chỗ hiện trạng thái và cảnh báo tên lửa trên game. **Off** là tắt | Top centre |
+
+Các mục từ **Left button** tới **Zoom out to** chỉ hiện ra khi đã tick **Land and fire**.
+
+**Kỹ năng, hộp đạn và hai ô PET phải nằm trên thanh phím nhanh**, trang nào cũng được. Mục nào hiện
+*not on a quick slot* thì kéo mục đó vào thanh phím nhanh trong game.
+
+## 4. Bắt đầu và dừng
+
+1. Vào map train. Nếu có thẻ (hoặc đã bật mua thẻ và đủ SP Point), bạn cũng có thể bắt đầu ngay trong thành phố.
+2. Bấm **Home** hoặc nút **Start**.
+3. App bay tới điểm train, hạ cánh, bật `Tấn Công Toàn Diện` và bắn.
+4. Muốn dừng thì bấm **End**.
+
+Mỗi lần mở lại app, bạn phải bấm Home để chạy.
+
+**Khi app đang chạy:**
+
+- Để cửa sổ game ở phía trước. Nếu app hiện *Click into the game*, hãy bấm vào game.
+- Đừng thu nhỏ game và đừng dùng chương trình khác trên cùng máy đó. Nếu game chạy trên máy điều khiển từ xa hoặc máy ảo,
+  bạn vẫn dùng máy của mình bình thường được.
+- Đang farm thì chỉ **End** mới dừng, di chuột không dừng được.
+- Đừng tắt app khi gear còn đang bay, vì gear dễ chết và tốn phí sửa.
+
+## 5. App tự làm những gì
+
+- **Giữ vũ khí không quá nhiệt:** bắn từng loạt và nghỉ trước khi tới điểm quá nhiệt.
+- **Bỏ qua quái bắn không tới:** bắn 2 giây mà quái không mất máu thì bấm Shift để đổi mục tiêu.
+- **Nạp đạn:** dùng Hộp Đạn khi còn khoảng 15 % đạn.
+- **Gear chết:** chờ 8 giây, bấm Esc để hồi sinh, rồi bay lại điểm train.
+- **Hết giờ thẻ:** chờ 10 giây trong thành phố (bấm End để hủy), nhận tiếp tế, dùng thẻ, đi tới NPC dịch chuyển, vào lại
+  map và farm tiếp. Phí tiếp tế và phí vào map trừ bằng SPI như khi bạn tự làm.
+
+### Tự mua thẻ
+
+Khi bật **Buy one when the bag has none**, app bấm nút `Cửa Hàng` (góc dưới bên phải game), tìm "auto" rồi mua
+thẻ. Nhân vật không cần đi tới shop nào.
+
+- Chỉ mua khi túi không còn thẻ và cũng không có thẻ nào đang chạy.
+- Mỗi lần mua **một** thẻ 3 giờ, giá **2 SP Point**. App không bao giờ dùng DP và không mua nếu giá cao hơn.
+- Trước mỗi lần bấm, app đọc trong game đúng vật phẩm, đúng giá, đúng số lượng rồi mới bấm.
+- Đã chạy thử thật tới bước xác nhận, **chưa thử lần bấm mua cuối cùng**. Lần mua đầu tiên bạn nên ngồi xem.
+- Dưới 2 SP Point thì app dừng và kêu bíp. Hãy chuẩn bị đủ SP Point hoặc thẻ trước khi treo lâu.
+
+## 6. Khi có lỗi
+
+| App báo | Cách xử lý |
+| --- | --- |
+| *Waiting for the game. Start SkyClient.* | Mở game |
+| *2 games are running. Close all but one.* | Tắt bớt, chỉ để một game |
+| *No ship for this character ID yet…* | Vào hẳn trong game, kiểm tra lại mã nhân vật |
+| *Windows denied read access…* | Mở app bằng quyền Administrator |
+| *This route is for map …, but you are on map …* | Sang đúng map, hoặc chọn đường bay khác |
+| *Put Tấn Công Toàn Diện on a quick slot…* | Kéo kỹ năng vào thanh phím nhanh, bấm Home |
+| *The weapon you chose … is not in your bag any more* | Chọn lại vũ khí ở tab Train |
+| *C was pressed … times, but the gear did not land* | Ghi đường bay mới, kết thúc trên mặt đất bằng phẳng |
+| *No mob is hurt here…* (một phút không có quái nào mất máu) | Điểm train không tốt, ghi đường bay mới tới chỗ trống hơn |
+| *The bag window sticks out of the game window…* | Kéo cửa sổ túi đồ vào hẳn bên trong cửa sổ game |
+| *The character is stuck at …* | Ghi thêm một đường đi trong thành phố, bắt đầu từ chỗ bị kẹt |
+| *The game window has another size…* | Chỉnh cửa sổ game về kích thước cũ, hoặc ghi lại đường đi |
+| *Could not buy an access card in 3 tries.* | Đóng các cửa sổ đang mở trong game, thử lại; hoặc tự mua thẻ |
+| *…none is in the bag. Look at it before you start again.* | App đã bấm mua nhưng chưa thấy thẻ. Xem túi và SP Point trước khi chạy lại |
+| *…no access card in the bag…* | Mua thẻ, hoặc bật **Buy one when the bag has none** |
+
+Nếu vẫn lỗi, bấm **Copy report** ngay sau khi lỗi xảy ra rồi gửi nội dung đó đi. Báo cáo không chứa tên hay mã nhân vật.
+
+Đường bay, đường đi và cài đặt được lưu ở `%APPDATA%\AceTrainer`. Cập nhật app không làm mất chúng.

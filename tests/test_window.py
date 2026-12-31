@@ -71,7 +71,7 @@ class WindowTest(unittest.TestCase):
             rig.worker.step()
         w.main.click()
         self.after(rig, w)
-        self.assertEqual((w.routes.count(), w.saved.count(), self.opened(w)), (1, 1, [3]))
+        self.assertEqual((w.routes.count(), w.saved.count(), self.opened(w)), (1, 1, []))
         with mock.patch.object(QInputDialog, "getText", return_value=(" Hẻm núi ", True)):
             w.rename.click()
         rig.game.pos = CANYON.points[0]
@@ -146,13 +146,12 @@ class WindowTest(unittest.TestCase):
         w.store.save(ROUTE)
         w._show_routes()
         self.enter_id(rig, w)
-        self.assertFalse(w.use.isEnabled())
-        self.assertIn("5 in the bag", w.use_note.text())
-        self.assertIn("record a city trip", w.use_note.text())
-        self.assertEqual((w.steps[2].about.text(), self.opened(w)), ("Optional", [3]))
+        self.assertTrue(w.use.isEnabled())              # the way is known without a recorded trip
+        self.assertEqual(w.use_note.text(), "5 in the bag, in any cell.")
+        self.assertEqual((w.steps[2].about.text(), self.opened(w)), ("Optional", []))
         rig.worker.toured.put(rig.hand_trip())
         w.refresh()
-        self.assertEqual((w.steps[2].about.text(), w.steps[2].mark.text(), self.opened(w)), ("1 trip", "✓", [4]))
+        self.assertEqual((w.steps[2].about.text(), w.steps[2].mark.text(), self.opened(w)), ("1 trip", "✓", []))
         self.assertEqual((w.use.isEnabled(), w.use.isChecked()), (True, True))
         rig.run(3)
         w.refresh()
@@ -193,7 +192,7 @@ class WindowTest(unittest.TestCase):
         w.store.save(Route("training", ROUTE.map, ROUTE.points))
         w._show_routes()
         self.enter_id(rig, w)
-        self.assertEqual((w.buy.isChecked(), w.buy.isEnabled()), (False, False))        # no city trip yet
+        self.assertEqual((w.buy.isChecked(), w.buy.isEnabled()), (False, True))
         rig.game.with_points(5)
         rig.game.fill([121])
         rig.worker.toured.put(rig.hand_trip())
@@ -251,6 +250,33 @@ class WindowTest(unittest.TestCase):
         for text in ("Short.", "The game window has another size than when the city trip was recorded " * 2, "Short."):
             w.over.show_over(rig.game.area(), "Top left", "Needs you", "red", text, "Home starts")
             self.assertReadable(w.over)
+
+    def test_the_setup_is_there_when_every_step_is_closed(self):
+        """Then no text on it wraps, and Qt gives no height for a width."""
+        rig, w = self.open()
+        self.enter_id(rig, w)
+        w.store.save(Route("good", 3003, CANYON.points))
+        w._show_routes()
+        w.refresh()
+        w.show()
+        lines = sum(step.line.minimumHeight() for step in w.steps)
+        for way in ("opened", *range(len(w.steps)), *range(len(w.steps)), "came back"):
+            with self.subTest(way):
+                if isinstance(way, int):
+                    w._open_step(way)
+                    self.assertReadable(w)
+                    self.assertEqual(self.opened(w), [way + 1])
+                    w._open_step(way)
+                elif way == "came back":
+                    w.tabs.setCurrentIndex(0)
+                    self.assertReadable(w)
+                w.tabs.setCurrentIndex(1)
+                self.assertReadable(w)
+                self.assertEqual(self.opened(w), [])
+                self.assertGreaterEqual(w.tabs.currentWidget().height(), lines)
+                self.assertLess(w.tabs.currentWidget().height(), lines + 40)        # no empty room left over
+                for step in w.steps:
+                    self.assertGreaterEqual(step.line.height(), step.line.minimumHeight())
 
     def test_above_the_game(self):
         rig, w = self.open()

@@ -14,11 +14,11 @@ import time
 import unicodedata
 from typing import NamedTuple
 
-from acetrainer.game import GameError, _is_address, _pointer, find_objects, is_a
+from acetrainer.game import GameError, _is_address, _pointer, find_objects, is_a, slot
 
 STORE, ITEM, WINDOW = b".?AVCStoreData@@\0", b".?AVCItemInfo@@\0", b".?AVCINFInvenItem@@\0"
 MAIN, FRAME, BAR = b".?AVCINFGameMain@@\0", b".?AVCINFInvenExtend@@\0", b".?AVCINFArenaScrollBar@@\0"
-MAIN_SLOT = 0x1026A00                   # in the exe: pointer to the game's window manager
+MAIN_SLOT = 0x11046E8                   # in the exe: pointer to the game's window manager
 SHIP_STORE = 2824                       # in the ship: pointer to the store
 MAPS = 56, 72                           # in the store: std::map, both of all items
 UID, NUM, INFO, WEAR, COUNT, CELL, ITEM_SIZE = 16, 24, 32, 57, 64, 72, 80      # in an item
@@ -182,7 +182,7 @@ class Bag:
 
     def _look(self):
         """Along the game's own pointers, else by a search on another thread, as that takes long."""
-        for window in [w for frame in self._inside(_pointer(self.mem, self._base + MAIN_SLOT), MAIN, FRAME, 0x4000)
+        for window in [w for frame in self._inside(_pointer(self.mem, slot(self.mem, MAIN_SLOT, MAIN)), MAIN, FRAME, 0x4000)
                        for w in self._inside(frame, FRAME, WINDOW, 0x2000)] + self._found:
             bars = self._inside(window, WINDOW, BAR, 0x400)
             if bars:

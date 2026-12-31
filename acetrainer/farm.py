@@ -11,7 +11,7 @@ from typing import NamedTuple, Optional
 
 from acetrainer.bag import MAIN, MAIN_SLOT, UID, WEAPON_PLACES, Wear, clean, tree
 from acetrainer.flight import KEY_S, Stopped, circle
-from acetrainer.game import LANDED, GameError, _is_address, _pointer, is_a
+from acetrainer.game import LANDED, GameError, _is_address, _pointer, is_a, slot
 from acetrainer.pilot import Pilot
 
 SKILLS, WEAPON, SLOTS = b".?AVCSkill@@\0", b".?AVCWeaponItemInfo@@\0", b".?AVCINFGameMainQSlot@@\0"
@@ -194,7 +194,7 @@ class GearReader:
         return Target(mob, hp, far)
 
     def read(self):
-        main = self._at(self._base + MAIN_SLOT, MAIN)
+        main = self._at(slot(self.mem, MAIN_SLOT, MAIN), MAIN)
         blob = self.mem.read(self._at(main + MAIN_SLOTS, SLOTS), PAGE + 4)
         page = struct.unpack_from("<i", blob, PAGE)[0]
         if not 0 <= page < PAGES:
