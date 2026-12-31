@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import signal
 import sys
 from pathlib import Path
@@ -10,18 +11,18 @@ from pathlib import Path
 from PySide6.QtCore import QSize, Qt, QTimer
 from PySide6.QtGui import QIntValidator
 from PySide6.QtWidgets import (
-    QApplication, QCheckBox, QComboBox, QFormLayout, QFrame, QHBoxLayout, QInputDialog, QLabel, QLineEdit, QMessageBox,
+    QApplication, QCheckBox, QComboBox, QFileDialog, QFormLayout, QFrame, QHBoxLayout, QInputDialog, QLabel, QLineEdit, QMessageBox,
     QPushButton, QSpinBox, QTabWidget, QVBoxLayout, QWidget,
 )
 
 from acetrainer.farm_fields import FarmFields
 from acetrainer.overlay import PLACES, Labels, Overlay
-from acetrainer.route import Store
+from acetrainer.route import RouteError, Store, continues
 from acetrainer.shop import PRICE
-from acetrainer.streets import CITIES, TripStore, fits
+from acetrainer.streets import CITIES
 from acetrainer.zoom import CHANGED
 
-VERSION = "0.14.1"
+VERSION = "0.16.0"
 ACCENT = "#4f46e5"
 GOOD, WAIT, BAD, QUIET = "#16a34a", "#d97706", "#e11d48", "#808080"      # readable on light and dark
 LINGER = 100            # refreshes (10 s) a result stays above the game when nothing is going on
@@ -84,7 +85,7 @@ def headline(s):
         return "Needs you", BAD
     if s.mode == "flying":
         return ("At your spot", GOOD) if s.good else ("Flying to your spot", GOOD)
-    return {"recording": ("Recording the route", ACCENT), "learning": ("Recording the city trip", ACCENT),
+    return {"recording": ("Recording the route", ACCENT),
             "respawning": ("Respawning", WAIT), "city": ("Going back in from the city", GOOD),
             "farming": ("Farming", GOOD), "waiting": ("Click into the game", WAIT)}.get(
                 s.mode, ("Training is on", GOOD) if s.watching or s.going_back else ("Ready", QUIET))
@@ -186,8 +187,7 @@ class Window(QWidget):
     def __init__(self, worker, folder, put_over=None):
         super().__init__()
         self.worker, self.store, self.settings_file = worker, Store(folder), Path(folder) / "settings.json"
-        self.trips = TripStore(folder)
-        self.message, self.known = "", {city: 0 for city in CITIES}
+        self.message = ""
         self.next_step = self.shown = None
         self.quiet_for = LINGER
         self.over, self.labels = Overlay(put_over), Labels(put_over)
@@ -217,7 +217,6 @@ class Window(QWidget):
             worker.restore_view()
         self.farm.set_values(settings.get("farm"))
         self._show_routes(settings.get("route"))
-        self._show_trips()
         self.ident.setText(str(settings.get("id") or ""))
         self.ident.editingFinished.connect(self._ident_entered)
         self.routes.currentIndexChanged.connect(self._route_chosen)
@@ -231,6 +230,9 @@ class Window(QWidget):
         self.main.clicked.connect(lambda: self.action())
         self.record.clicked.connect(worker.record)
         self.rename.clicked.connect(self._rename)
+        self.move_spot.clicked.connect(worker.move_spot)
+        self.export.clicked.connect(self._export)
+        self.take.clicked.connect(self._import)
         self.delete.clicked.connect(self._delete)
         self.copy.clicked.connect(self._copy)
         for number, step in enumerate(self.steps):
@@ -308,30 +310,20 @@ class Window(QWidget):
         self.saved.setModel(self.routes.model())
         for field in (self.routes, self.saved):         # a long name does not make the window wider
             field.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
-        self.learns, self.forgets, cities = [], [], []
-        for city in CITIES:
-            learn, forget = QPushButton(), QPushButton("Delete trips")
-            learn.clicked.connect(self.worker.learn)
-            forget.clicked.connect(lambda _=False, c=city: self._forget(c))
-            self.learns.append(learn)
-            self.forgets.append(forget)
-            cities.append((f"Trip through city {city}", label(
-                "Not needed: the app knows the way to the warp shop. If it gets stuck there, show it another one:"), label(
-                "1.  Set the size of the game window. Do not change it after this."), label(
-                f"2.  When you arrive in city {city}, press F7 before anything else."), label(
-                "3.  Go back in: Enter for the supply panel, I, double-click the card, Esc, walk to the warp NPC, click it, "
-                "choose the map. It saves by itself on the training map."),
-                row(learn, forget)))
         self.manage = QWidget()
-        manage = row(self.saved, self.rename, self.delete, stretch=False)
+        self.move_spot, self.export, self.take = QPushButton("Set spot here   F7"), QPushButton("Export"), QPushButton("Import")
+        manage = QVBoxLayout(self.manage)
         manage.setContentsMargins(0, 0, 0, 0)
-        manage.setStretch(0, 1)
-        self.manage.setLayout(manage)
+        manage.setSpacing(10)
+        manage.addWidget(self.saved)
+        manage.addLayout(row(self.rename, self.export, self.delete))
+        manage.addWidget(label("To move the spot a little, land at the new place and press F7. For a longer way, press F8 at the "
+                               "old spot, fly to the new one, and press F8 again. Both save a new route and keep the old one."))
+        manage.addLayout(row(self.move_spot))
         self.steps = [
             Step(1, "Character ID", row(self.ident), self.game),
             Step(2, "Route to your spot", label("At the place where your gear respawns press F8, fly to your spot, "
-                                                "and press F8 again."), row(self.record), self.manage),
-            *(Step(n, *parts) for n, parts in enumerate(cities, 3))]
+                                                "and press F8 again."), row(self.record, self.take), self.manage)]
         page = Page()
         box = QVBoxLayout(page)
         box.setContentsMargins(8, 8, 8, 8)
@@ -423,23 +415,6 @@ class Window(QWidget):
         self.saved.blockSignals(False)
         self._route_chosen()
 
-    def _show_trips(self):
-        trips, bad = self.trips.load()
-        trips = [t for t in trips if fits(t, self.worker.ways)]
-        if bad:
-            self.message = f"Could not read {len(bad)} city trip file(s): {', '.join(bad)}."
-        self.known = {city: sum(t.city == city for t in trips) for city in CITIES}
-        self.worker.know(trips)
-
-    def _forget(self, city):
-        if QMessageBox.question(self, "Delete trips", f"Delete all recorded trips through city {city}? "
-                                "This cannot be undone.") == QMessageBox.StandardButton.Yes:
-            try:
-                self.trips.delete(city)
-            except OSError as e:
-                self.message = f"Could not delete the trips: {e.strerror}."
-            self._show_trips()
-
     def _route_chosen(self, *_):
         route = self.routes.currentData()
         self.saved.setCurrentIndex(self.routes.currentIndex())
@@ -464,6 +439,26 @@ class Window(QWidget):
             except OSError as e:
                 self.message = f"Could not delete the route: {e.strerror}."
             self._show_routes()
+
+    def _export(self):
+        route = self.routes.currentData()
+        name = re.sub(r'[<>:"/\\|?*\x00-\x1f]', "-", route.name)
+        path, _ = QFileDialog.getSaveFileName(self, "Export route", str(Path.home() / f"{name}.json"), "Route (*.json)")
+        if path:
+            try:
+                self.store.write(route, path)
+            except OSError as e:
+                self.message = f"Could not export the route: {e.strerror}."
+
+    def _import(self):
+        path, _ = QFileDialog.getOpenFileName(self, "Import route", str(Path.home()), "Route (*.json)")
+        if path:
+            try:
+                self._save_route(self.store.read(path))
+            except OSError as e:
+                self.message = f"Could not read the file: {e.strerror}."
+            except RouteError as e:
+                self.message = str(e)
 
     def _save_route(self, route):
         try:
@@ -502,7 +497,7 @@ class Window(QWidget):
             facts.append(f"Deaths {s.returns} of {self.limit.value()}")
             if s.going_back and s.cards is not None:
                 facts.append(f"Cards {s.cards}" + (" + 1 in use" if s.card_worn else ""))
-        life = [f"HP {s.state.hp:,.0f} / {s.state.hp_max:,}", f"Map {s.state.map}"] if s.connected and s.state else []
+        life = [f"HP {s.state.hp:,.0f} / {s.state.hp_max:,}", f"Map {CITIES.get(s.state.map, s.state.map)}"] if s.connected and s.state else []
         self.facts.setText("     ".join(life + facts))
         self._show_main(s, idle, training)
         self._show_fields(s, idle, training)
@@ -516,18 +511,10 @@ class Window(QWidget):
         """Save what the worker has recorded."""
         while not self.worker.recorded.empty():
             self._save_route(self.worker.recorded.get())
-        while not self.worker.toured.empty():
-            try:
-                self.trips.save(self.worker.toured.get())
-            except OSError as e:
-                self.message = f"Could not save the trip: {e.strerror}."
-            self._show_trips()
 
     def _show_main(self, s, idle, training):
         if s.mode == "recording":
             text, self.action = "Save route   F8", self.worker.record
-        elif s.mode == "learning":
-            text, self.action = "Give up   F7", self.worker.learn
         elif training or not idle:
             text, self.action = "Stop   End", self.worker.stop
         else:
@@ -542,7 +529,7 @@ class Window(QWidget):
 
     def _show_fields(self, s, idle, training):
         free, some = idle and not training, self.routes.count() > 0
-        for field in (self.routes, self.saved, self.rename, self.delete):
+        for field in (self.routes, self.saved, self.rename, self.export, self.delete):
             field.setEnabled(free and some)
         self.ident.setEnabled(free)
         self.limit.setEnabled(free)
@@ -561,7 +548,7 @@ class Window(QWidget):
     def _show_steps(self, s, idle, training):
         free = s.connected and idle and not training
         self.game.setText(s.game if s.connected or self.ident.hasAcceptableInput() else "Enter it and press Enter.")
-        first, second, *cities = self.steps
+        first, second = self.steps
         first.show_state(s.connected, "Connected" if s.connected else
                          "Not connected" if self.ident.hasAcceptableInput() else "", GOOD if s.connected else QUIET)
         count = self.routes.count()
@@ -569,13 +556,11 @@ class Window(QWidget):
         if self.manage.isHidden() != (count == 0):
             self.manage.setVisible(count > 0)
             self._fit()
-        self.record.setText("Save route   F8" if s.mode == "recording" else "Record route   F8")
+        self.record.setText("Save route   F8" if s.mode == "recording" else "Make route longer   F8" if free and s.state
+                            and continues(self.routes.currentData(), s.state) else "Record route   F8")
+        self.move_spot.setEnabled(bool(free and count and s.state and s.state.map == self.routes.currentData().map))
+        self.take.setEnabled(idle and not training)
         self.record.setEnabled(free or s.mode == "recording")
-        for step, learn, forget, n in zip(cities, self.learns, self.forgets, self.known.values()):
-            step.show_state(n > 0, f"{n} trip{'s' if n > 1 else ''}" if n else "Optional")
-            learn.setText("Give up   F7" if s.mode == "learning" else "Record trip   F7")
-            learn.setEnabled(free or s.mode == "learning")
-            forget.setEnabled(idle and not training and n > 0)
         todo = [not self.ident.hasAcceptableInput(), not count]
         step = todo.index(True) if True in todo else -1
         if step != self.next_step:              # a step was done: show what comes next
@@ -592,8 +577,7 @@ class Window(QWidget):
         busy = training or not idle or self.quiet_for <= LINGER and bool(text)
         alarm = missile_text(s.missiles) if self.worker.marks() is None else ""     # else they are at the arrows
         area = self.worker.area() if (busy or alarm) and self.place.currentIndex() else None
-        key = {"recording": "F8 saves", "learning": "F7 gives up"}.get(s.mode, "End stops" if training or not idle
-                                                                       else "Home starts")
+        key = "F8 saves" if s.mode == "recording" else "End stops" if training or not idle else "Home starts"
         said = (head, colour, text, "     ".join(facts + [key])) if busy else ("", colour, "", "")
         self.over.show_over(area, self.place.currentText(), *said, alarm, s.missiles[0].away if s.missiles else 0.0)
 
@@ -621,8 +605,8 @@ def main():
     if sys.platform != "win32":
         QMessageBox.critical(None, "AceTrainer", "AceTrainer runs on the Windows PC where the game is.")
         return 1
-    from acetrainer.pad import Hotkeys, Pad, Watcher, put_over
-    worker = Worker(connect, Pad, Hotkeys().pressed, Watcher)
+    from acetrainer.pad import Hotkeys, Pad, put_over
+    worker = Worker(connect, Pad, Hotkeys().pressed)
     window = Window(worker, data_folder(), put_over)
     signal.signal(signal.SIGINT, lambda *_: window.close())      # Ctrl+C in the console closes it properly
     worker.open()

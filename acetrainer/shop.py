@@ -27,6 +27,9 @@ PLACE, KIND, BUILDING, OBJECT_SIZE = 80, 513, 516, 520      # in an object
 SHOP = 9                                # the KIND of everything that opens a shop
 MAIN_FRAMES, FRAMES_CITY = 32, 344      # pointers from the game's window manager to the city's windows
 WINDOWS, OPEN = 64, 248                 # in them: std::map of the shop windows so far, record of the open building or 0
+PILOT, MISSIONS = b".?AVCINFCharacterInfoExtend@@\0", b".?AVCINFMissionMain@@\0"
+MAIN_COVERED = 2384                     # in the window manager: 1 while the bag, the settings or the friends are open
+OTHERS = (424, PILOT, 2208), (640, MISSIONS, 176)           # other windows: pointer in it, class, where that one says it is open
 RECORD_KIND, WARPING = 44, 5            # in the record, whose number is at 0: the kind of shop. 5 is the warp shop
 WARP_BAR, WARP_MAPS = 184, 432          # in the warp shop: its scroll bar, vector of the maps
 MAP_NAME, MAP_FEE, MAP_SIZE = 8, 48, 52         # in a map of it; its number is at 0
@@ -56,7 +59,7 @@ LETTERS, ERASE = {"a": 0x1E, "u": 0x16, "t": 0x14, "o": 0x18}, 0x0E
 
 ACCESS, POINTS, PRICE = 9965201, 9931920, 2     # item numbers of the 3 hour card and of the SP Point; never pays more
 
-NEAR = 80.0                             # metres from the end of the recorded way to the warp shop, at most
+NEAR = 80.0                             # metres from the end of the way to the warp shop, at most
 HIGH = 5, 10, 2, 15                     # metres above the ground at which a part of a shop is pointed at
 OPENING = 3.0                           # seconds for the shop to open after the click, and for its list to come
 CLICKS = 3                              # on the entry, until the game shows it as chosen
@@ -165,6 +168,16 @@ class Shops:
             return None
         blob = self.mem.read(record, RECORD_KIND + 1)
         return struct.unpack_from("<I", blob)[0], blob[RECORD_KIND] == WARPING
+
+    def covered(self):
+        """Whether the bag, the settings, the friends, the character or the missions are open. They take the clicks that
+        are meant for the ground, and the missions have buttons that cost DP."""
+        main = self._at(slot(self.mem, MAIN_SLOT, MAIN), MAIN)
+        marks = [main + MAIN_COVERED, *(self._at(main + at, name) + mark for at, name, mark in OTHERS)]
+        shown = [struct.unpack("<i", self.mem.read(at, 4))[0] for at in marks]
+        if any(v not in (0, 1) for v in shown):
+            raise GameError("The game's windows are not laid out as expected.")
+        return any(shown)
 
     def maps(self):
         """The Maps of the warp shop, or None if it is not open, or its list has not come yet."""

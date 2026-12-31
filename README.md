@@ -12,8 +12,8 @@ First time: the Setup tab shows the steps one by one. Your character ID and one 
 
 | Key | What it does |
 | --- | --- |
-| F7 | Records a city trip, or gives it up |
-| F8 | Starts recording a route, and saves it |
+| F7 | Set spot here: a new route that ends where the ship is now |
+| F8 | Starts recording a route, and saves it. At the spot of the chosen route it makes that one longer |
 | Home | Start (F9 opens the game's settings) |
 | End | Stops everything. F10 does too, but it also opens a panel of the game |
 
@@ -25,9 +25,20 @@ Start flies to the end of the chosen route, or stays there if you are within 500
   spot, it takes the nearest. After too many deaths in a row it stops; 5 minutes of hunting start the count again.
 - When the time runs out and the game pushes you to the city, it accepts the supply panel with Enter, finds an access
   card in the bag and uses it, walks to the warp shop, goes back in and flies the route. If the map does not open, it tries again at the NPC (3
-  tries). With no cards left it buys one if that is ticked, else it stops and beeps. "Access cards" on the Train tab turns
+  tries). If the bag, the settings, the friends, the character or the missions are open in the game, it closes them with Esc
+  before it clicks, and clicks nothing in them. With no cards left it buys one if that is ticked, else it stops and beeps. "Access cards" on the Train tab turns
   this off.
 - When the ship cannot be read for a moment on the way (up to a minute), it flies on afterwards.
+
+Moving the spot (Setup tab, "Route to your spot"): the old route is always kept, and the new one is chosen.
+
+- A little: land at the new place and press F7. The new route leaves the old one just before the nearest place and goes
+  straight to the new spot, so there must be no hill in between; the app says how long that piece is. The end is put 100 m
+  above a landed gear. The app flies such a route up to 60 m from its end, other routes up to 200 m.
+- Further: press F8 within 300 m of the old spot, fly to the new one, press F8 again.
+
+"Export" writes the chosen route to a file, "Import" reads one, for example on another PC. The file has the name of the
+route, the map and its points, nothing about you.
 
 Moving the mouse or pressing other keys does not stop a flight. After it arrives, move the mouse to take over (not while
 it farms: then only End stops it). Keep the game in front: it takes no keys and clicks otherwise, and the app waits with
@@ -76,20 +87,20 @@ words. "Off" hides all of it. It does not dodge. Normal bullets are not shown.
 In the city it never clicks right of the middle at the height where the game shows its check-in message, as that has a
 button that spends DP.
 
-City trips: not needed since 0.13.0. The app knows the way in both cities as they are since the game's update of 2026-12-30:
-from the places of arrival to the warp shop. A trip recorded with F7 is used as well, which
-helps where the character gets stuck. Trips recorded in the old city are ignored.
+The app knows the way in both cities, BCU and ANI, as they are since the game's update of 2026-12-30: from anywhere on the
+round place to the warp shop, along a circle that leaves out the things in its middle. There is nothing to set up or record.
+If the character gets stuck, the app stops and beeps: walk a little by hand, then press Home.
 
 At the warp shop it points at a part of the shop, checks in the game's memory that the cursor is really on it, clicks, and
 waits until the shop is open. It finds the training map in the list by its number, scrolls to it if needed, clicks it once,
 and double-clicks only when the game shows it as chosen. So its place in the list and the size of the window do not matter.
-If the list does not have the map, it stops. If the shop cannot be read (after a game update), it repeats the clicks of the
-recorded trip instead, and then the game window must have the same size as in the recording.
+If the list does not have the map, it stops. If the city's windows and shops cannot be read for 10 seconds (after a game
+update), it stops and clicks nothing.
 
 Access cards: it reads the bag from the game's memory, so a card can be in any cell, and the Train tab shows how many
 are left. It knows them by name ("Vào Map Cho Phép Auto", any duration). It opens the bag, scrolls to the first card,
 double-clicks it and checks that the card is gone. If the double click changed another item instead, it stops at once.
-The whole bag window must be inside the game window. Of the other game windows it sees only the shops.
+The whole bag window must be inside the game window. 
 
 "Buy one when the bag has none" is off at first. Then, only when there is no card in the bag and none in use, the app opens
 the shop behind the game's `Cửa Hàng` button (bottom right), without walking anywhere, types "auto" in its search box and
@@ -100,8 +111,8 @@ second time: if no card comes, it stops and beeps. With fewer than 2 SP Points i
 click, which confirms the purchase; only with the game window at 1008 x 729.
 
 In the city it uses the game's own camera controls: the wheel to move the camera back after arriving, and the right
-mouse button to look down from above while walking, so that less hides the ground, to turn the camera towards the way when
-the character stands still, and, only when it repeats recorded clicks, back to the recorded view for the NPC.
+mouse button to look down from above while walking, so that less hides the ground, and to turn the camera towards the way
+when the character stands still.
 
 The far view while farming is made by changing how the game draws its picture: up to eight numbers of its camera
 (`acetrainer/zoom.py`). It is held only on the ground while farming, and the normal view comes back afterwards; if the app
@@ -109,7 +120,7 @@ was killed meanwhile, at its next start. Everything else only reads the game's m
 keys. If the game complains, untick "Land and fire"; there is no way around that here. Many servers ban bots and changes
 to the game.
 
-Routes, trips and settings are in `%APPDATA%\AceTrainer`. "Copy report" copies what happened, without your ID.
+Routes and settings are in `%APPDATA%\AceTrainer`. "Copy report" copies what happened, without your ID.
 
 Tests: `python -m unittest tests.test_route tests.test_flight tests.test_game tests.test_worker tests.test_return
 tests.test_city tests.test_farm tests.test_shop tests.test_bag tests.test_threats tests.test_window tests.test_zoom`

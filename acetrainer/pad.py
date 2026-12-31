@@ -3,15 +3,12 @@ from __future__ import annotations
 
 import ctypes
 import math
-import queue
-import threading
 import time
 
 from acetrainer.game import GameError
 
-HOTKEYS = {"trip": 0x76, "record": 0x77, "start": 0x24, "stop": 0x23, "stop too": 0x79}
+HOTKEYS = {"spot": 0x76, "record": 0x77, "start": 0x24, "stop": 0x23, "stop too": 0x79}
 # F7, F8, Home, End, F10. The game itself uses F9 (settings) and F10 (a panel in the middle of the window)
-WATCHED = {"left": 0x01, "right": 0x02, "I": 0x49, "Enter": 0x0D, "Esc": 0x1B}      # for recording a city trip
 
 BUTTONS = {"left": (0x01, 0x0002, 0x0004), "right": (0x02, 0x0008, 0x0010)}     # key code, press, let go
 
@@ -195,9 +192,20 @@ class Pad:
         for key in list(self.down):
             self._send(key, False)
 
+    def _free_windows_key(self):
+        """Remote control can leave the Windows key down after a switch of windows there. The game's I key would then open
+        the settings of Windows. An unused key goes first, else letting go of it alone opens the start menu."""
+        for key in (0x5B, 0x5C):
+            if self._u.GetAsyncKeyState(key) & 0x8000:
+                for code, flags in ((0xE8, 0), (0xE8, 0x2), (key, 0x3)):
+                    event = self._Input(1, self._Either(key=self._Key(code, 0, flags, 0, 0)))
+                    self._u.SendInput(1, ctypes.byref(event), ctypes.sizeof(event))
+
     def _send(self, key, press):
         if press and not self.in_front():
             raise GameError("The game window is not in front any more.")
+        if press:
+            self._free_windows_key()
         event = self._Input(1, self._Either(key=self._Key(0, key, 0x8 | (0 if press else 0x2), 0, 0)))
         sent = self._u.SendInput(1, ctypes.byref(event), ctypes.sizeof(event))
         (self.down.add if press else self.down.discard)(key)
@@ -217,48 +225,6 @@ def put_over(window, area, spot):
     if u.GetWindowRect(window, ctypes.byref(r)):
         x, y = spot(area, (r.right - r.left, r.bottom - r.top))
         u.SetWindowPos(window, -1, x, y, 0, 0, 0x0001 | 0x0010)     # above all, same size, does not take the focus
-
-
-class Watcher:
-    """Notes the player's clicks and a few keys while the game is in front. Only used while recording a city trip.
-
-    It has its own thread, because the two clicks of a double click are close together.
-    """
-
-    def __init__(self, pad, now=time.monotonic):
-        self._pad, self._now, self._found, self._end = pad, now, queue.Queue(), threading.Event()
-        threading.Thread(target=self._run, name="watcher", daemon=True).start()
-
-    def close(self):
-        self._end.set()
-
-    def take(self):
-        """[(time, name, x, y)] since the last call. x, y: shares of the game window."""
-        out = []
-        while not self._found.empty():
-            out.append(self._found.get())
-        return out
-
-    def _run(self):
-        u, w = self._pad._u, self._pad._w
-        state = ctypes.WinDLL("user32").GetAsyncKeyState
-        state.restype = ctypes.c_short
-        u.ScreenToClient.argtypes = [w.HWND, ctypes.POINTER(w.POINT)]
-        was = {}
-        while not self._end.wait(0.008):
-            hwnd = self._pad.in_front()
-            for name, code in WATCHED.items():
-                value = state(code)
-                down = bool(value & 0x8000)
-                if hwnd and (down or value & 1) and not was.get(name, True):
-                    p, r = w.POINT(), w.RECT()
-                    u.GetCursorPos(ctypes.byref(p))
-                    u.ScreenToClient(hwnd, ctypes.byref(p))
-                    u.GetClientRect(hwnd, ctypes.byref(r))
-                    x, y = p.x / max(1, r.right), p.y / max(1, r.bottom)
-                    if 0 <= x <= 1 and 0 <= y <= 1:
-                        self._found.put((self._now(), name, x, y))
-                was[name] = down
 
 
 class Hotkeys:

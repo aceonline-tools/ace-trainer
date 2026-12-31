@@ -79,6 +79,7 @@ class FakeCity(FakeGame):
         self.card, self.picked, self.many, self.group, self.text = CARD_OFFER, -1, 1, 0, ""      # the window behind `Cửa Hàng`
         self.typing = self.asking = False
         self.sent, self.arrives, self.deaf = 0, None, 0         # deaf: clicks in the shop that do nothing
+        self.stays = False                      # Esc does not close windows
         self.shut = 0                           # clicks on its button that do nothing
         self.aside = 0                          # pixels by which it stands elsewhere than expected
         self.delay = 0.5                        # seconds until what was bought is in the bag. None: never
@@ -130,6 +131,11 @@ class FakeCity(FakeGame):
         if not self.shops_work:
             raise GameError("The shops cannot be read.")
         return {"npc": (SHOP, True), "stall": (OTHER, False), "hub": (HUB_NUMBER, False)}.get(self.window) if self.inside() else None
+
+    def covered(self):
+        if not self.shops_work:
+            raise GameError("The shops cannot be read.")
+        return self.inside() and self.window in ("bag", "menu", "character", "missions")
 
     def maps(self):
         return Maps(tuple(self.maps_there), LIST, 8, self.first, self.chosen) if self.window == "npc" else None
@@ -295,8 +301,6 @@ class FakeCity(FakeGame):
         m += [-sum(e * v for e, v in zip(eye, a)) for a in axes] + [1.0]
         return View(m, 1 / TAN * self.window_size[1] / self.window_size[0], 1 / TAN)
 
-    by_hand = False                         # the player clicks, who may click anywhere
-
     # clicks and keys
     def size(self):
         return self.window_size if self.front else None
@@ -314,6 +318,8 @@ class FakeCity(FakeGame):
         elif self.window == "bag":
             if double:
                 self._use(self._cell(x, y))
+        elif self.window in ("character", "missions"):
+            raise AssertionError(f"clicked into the {self.window} window, where some buttons cost something")
         elif self.window == "hub":
             self._click_hub(x, y)
         elif self.window == "npc":
@@ -336,7 +342,7 @@ class FakeCity(FakeGame):
             else:
                 self.window, self.goal, self.asking, self.typing = "hub", None, False, False
         elif self.window in (None, "chat"):
-            if on_popup((x, y), self.window_size) and not self.by_hand:
+            if on_popup((x, y), self.window_size):
                 raise AssertionError(f"clicked at {x:.2f} {y:.2f}, where the game has a button that costs something")
             self._click_world(x, y)
 
@@ -393,7 +399,7 @@ class FakeCity(FakeGame):
                 self.asking = False
             elif key == CODES["Esc"]:
                 self.menus += not self.window
-                self.window = None if self.window else "menu"
+                self.window = self.window if self.window and self.stays else None if self.window else "menu"
 
     def rebuilt(self, city=CITY):
         """The city since 2026-12-30, or its twin: a round place, flat, with the shops on its edge, as in the map files."""

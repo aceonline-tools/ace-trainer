@@ -335,10 +335,35 @@
     "offset": 456,
     "type": "pointer CINFSkill"
    },
+   "character_window": {
+    "offset": 424,
+    "type": "pointer CINFCharacterInfoExtend"
+   },
+   "missions": {
+    "offset": 640,
+    "type": "pointer CINFMissionMain"
+   },
+   "window_open": {
+    "offset": 2384,
+    "type": "i32",
+    "note": "1 while the bag, the settings or the friends are open; 0 for the character, the missions and all shops"
+   },
    "shop_button": {
     "offset": 2600,
     "type": "pointer CINFImageBtn",
     "note": "the Cửa Hàng button, bottom right"
+   }
+  },
+  "CINFCharacterInfoExtend": {
+   "shown": {
+    "offset": 2208,
+    "type": "i32"
+   }
+  },
+  "CINFMissionMain": {
+   "shown": {
+    "offset": 176,
+    "type": "i32"
    }
   },
   "CINFInterface": {

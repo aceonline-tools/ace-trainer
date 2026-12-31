@@ -5,6 +5,7 @@ from unittest import mock
 
 from acetrainer.flight import KEY_S
 from acetrainer.game import AntiCheatActive, GameError
+from acetrainer.respawn import pick_route
 from acetrainer.threats import Missile
 from acetrainer.worker import Worker
 from tests.fake import FakeGame
@@ -86,6 +87,77 @@ class WorkerTest(unittest.TestCase):
         s = rig.run(0.05)
         self.assertEqual((s.mode, s.good, rig.game.down), ("idle", True, set()))
         self.assertGreater(len(rig.worker.report["trace"]), 100)
+
+    def test_move_the_spot_and_fly_there(self):
+        for landed in (False, True):
+            rig = Rig(pos=(SPOT[0] + 200, SPOT[1], SPOT[2] + 100))
+            real, rig.game.stopped = rig.game.state, True
+            if landed:
+                rig.game.state = lambda: real()._replace(phase=5)
+            rig.run(0.2)
+            rig.worker.choose(CANYON, [CANYON])
+            s = rig.press("spot")
+            self.assertEqual((s.mode, s.good), ("idle", True), s.text)
+            route, rig.game.state = rig.worker.recorded.get_nowait(), real
+            self.assertEqual(route.points[-1], (SPOT[0] + 200, SPOT[1] + 100 * landed, SPOT[2] + 100))
+            rig.worker.choose(route, [CANYON, route])
+            rig.worker.plan(3, False)
+            rig.game.pos, rig.game.dir, rig.game.up = CANYON.points[0], (-1.0, 0.0, 0.0), (0.0, 1.0, 0.0)
+            rig.worker.step()
+            self.assertEqual(rig.press("start").mode, "flying")
+            rig.run(90, until=lambda s: s.good)
+            self.assertLess(math.dist(rig.game.pos, route.points[-1]), 75)
+
+    def test_the_old_spot_is_not_the_new_one(self):
+        rig = Rig(pos=SPOT)
+        rig.run(0.2)
+        route = CANYON.ending_at((SPOT[0] + 200, SPOT[1], SPOT[2] + 150), "new")
+        rig.worker.plan(3, False)
+        rig.worker.choose(CANYON, [CANYON, route])
+        self.assertEqual(rig.press("start").mode, "idle")           # it is there already
+        rig.press("stop")
+        rig.worker.choose(route, [CANYON, route])
+        self.assertEqual(rig.press("start").mode, "flying")
+        s = rig.run(20, until=lambda s: s.good)
+        self.assertIn("small circle", s.text)
+        rig.game.pos = SPOT
+        self.assertIs(pick_route(route, [CANYON, route], rig.game.state()), route)
+
+    def test_reasons_not_to_move_the_spot(self):
+        rig = Rig()
+        rig.game.stopped = True
+        rig.run(0.2)
+        self.assertIn("Record a route", rig.press("spot").text)
+        rig.worker.choose(CANYON, [CANYON])
+        self.assertIn("too near", rig.press("spot").text)           # at the start of it
+        rig.game.pos, rig.game.map = SPOT, 9
+        rig.run(0.1)
+        self.assertIn("is for map 3003", rig.press("spot").text)
+        rig.game.map = 3003
+        rig.run(0.1)
+        rig.worker.plan(3, False)
+        rig.press("start")
+        self.assertIn("Press End first", rig.press("spot").text)
+        rig.press("stop")
+        rig.game.hp = 0.0
+        rig.run(0.1)
+        self.assertIn("dead", rig.press("spot").text)
+        self.assertTrue(rig.worker.recorded.empty())
+
+    def test_a_recording_at_the_spot_makes_the_route_longer(self):
+        rig = Rig(pos=SPOT)
+        rig.run(0.2)
+        rig.worker.choose(CANYON, [CANYON])
+        s = rig.press("record")
+        self.assertIn(f"makes “{CANYON.name}” longer", s.text)
+        for i in range(60):
+            rig.game.pos = (SPOT[0] + 20 * i, SPOT[1], SPOT[2])
+            rig.worker.step()
+        self.assertIn("m so far. This makes", rig.worker.status.text)
+        self.assertTrue(rig.press("record").good)
+        route = rig.worker.recorded.get_nowait()
+        self.assertEqual((route.points[0], route.points[-1][0]), (CANYON.points[0], SPOT[0] + 1180))
+        self.assertIn("longer", route.name)
 
     def flying(self, **game):
         rig = Rig(**game)

@@ -1,6 +1,6 @@
 # Hướng dẫn sử dụng AceTrainer
 
-Dành cho bản 0.14.1. AceTrainer tự bay A-gear tới điểm train, hạ cánh và bắn quái. Nếu gear chết, app tự hồi sinh và bay
+Dành cho bản 0.16.0. AceTrainer tự bay A-gear tới điểm train, hạ cánh và bắn quái. Nếu gear chết, app tự hồi sinh và bay
 lại. Khi hết giờ thẻ vào map, app tự dùng thẻ mới (hoặc mua thẻ) rồi quay lại map train.
 
 > **Lưu ý:** chỉ farm ở map server cho phép auto, tức map "Cho Phép Auto" (9011), cần thẻ `Vé Vào Map Cho Phép Auto`.
@@ -12,8 +12,8 @@ lại. Khi hết giờ thẻ vào map, app tự dùng thẻ mới (hoặc mua th
 | --- | --- |
 | **Home** | Bắt đầu |
 | **End** | Dừng tất cả |
+| **F7** | Đặt điểm train ở chỗ đang đứng (tạo đường mới) |
 | **F8** | Bắt đầu ghi đường bay, bấm lần nữa để lưu |
-| **F7** | Ghi đường đi trong thành phố (chỉ khi app bị kẹt), bấm lần nữa để hủy |
 
 Home, F7 và F8 chỉ có tác dụng khi cửa sổ game đang ở phía trước. End lúc nào cũng dùng được.
 
@@ -47,13 +47,16 @@ Cách chọn điểm train:
 - Bên dưới điểm cuối phải là mặt đất mà gear hạ cánh được.
 - Khi ghi, đừng chạm rìa map, đừng đổi map và đừng để chết, vì bản ghi sẽ bị bỏ. Đường bay phải dài ít nhất 500 m.
 
-### Bước 3 và 4: Trip through city 1051 / 1052
+**Đổi điểm train** (đường cũ luôn được giữ lại, đường mới được chọn sẵn):
 
-**Không cần làm.** Từ bản 0.13.0, app tự biết đường trong cả hai thành phố mới (sau bản cập nhật game ngày 30/12/2026).
-Đường ghi ở thành phố cũ sẽ bị bỏ qua.
+- **Dời gần:** chọn đường cũ, hạ cánh ở chỗ mới rồi bấm **F7** (*Set spot here*). Đường mới tách khỏi đường cũ ở gần đó và bay
+  thẳng tới chỗ mới. App báo đoạn thẳng dài bao nhiêu: nhìn xem giữa hai chỗ có núi không, vì app không biết né.
+- **Dời xa, hoặc có núi ở giữa:** tới điểm train cũ, bấm **F8**, tự bay tới chỗ mới, bấm **F8** lần nữa.
 
-Chỉ khi app bị kẹt trong thành phố thì mới ghi thêm một đường: vừa tới thành phố, bấm **F7**, rồi tự quay lại map train như
-bình thường. Vào tới map train là app tự lưu.
+**Export / Import:** *Export* lưu đường đang chọn ra file, *Import* lấy đường từ file, ví dụ để chép sang máy khác. File chỉ
+có tên đường, số map và các điểm bay, không có thông tin của bạn.
+
+Đường đi trong hai thành phố BCU và ANI thì **không cần cài đặt gì**: app tự biết đường từ bất kỳ chỗ nào.
 
 ## 3. Chọn cách farm (tab Train)
 
@@ -100,6 +103,8 @@ Mỗi lần mở lại app, bạn phải bấm Home để chạy.
 - **Gear chết:** chờ 8 giây, bấm Esc để hồi sinh, rồi bay lại điểm train.
 - **Hết giờ thẻ:** chờ 10 giây trong thành phố (bấm End để hủy), nhận tiếp tế, dùng thẻ, đi tới NPC dịch chuyển, vào lại
   map và farm tiếp. Phí tiếp tế và phí vào map trừ bằng SPI như khi bạn tự làm.
+- **Cửa sổ game đang mở trong thành phố:** túi đồ, tùy chọn, bạn bè, nhân vật hoặc nhiệm vụ đang mở thì app bấm Esc để đóng
+  trước khi đi, không bấm gì bên trong.
 
 ### Tự mua thẻ
 
@@ -126,12 +131,14 @@ thẻ. Nhân vật không cần đi tới shop nào.
 | *C was pressed … times, but the gear did not land* | Ghi đường bay mới, kết thúc trên mặt đất bằng phẳng |
 | *No mob is hurt here…* (một phút không có quái nào mất máu) | Điểm train không tốt, ghi đường bay mới tới chỗ trống hơn |
 | *The bag window sticks out of the game window…* | Kéo cửa sổ túi đồ vào hẳn bên trong cửa sổ game |
-| *The character is stuck at …* | Ghi thêm một đường đi trong thành phố, bắt đầu từ chỗ bị kẹt |
-| *The game window has another size…* | Chỉnh cửa sổ game về kích thước cũ, hoặc ghi lại đường đi |
+| *The character is stuck at …* | Tự đi vài bước ra khỏi chỗ đó, rồi bấm Home |
+| *A window of the game stays open…* | Đóng cửa sổ đang mở trong game, bấm Home |
+| *The warp shop could not be used in 6 tries…* | Tự đi tới gần NPC dịch chuyển, rồi bấm Home |
+| *The city cannot be read…* | Có thể game vừa cập nhật. Bấm **Copy report** và gửi đi |
 | *Could not buy an access card in 3 tries.* | Đóng các cửa sổ đang mở trong game, thử lại; hoặc tự mua thẻ |
 | *…none is in the bag. Look at it before you start again.* | App đã bấm mua nhưng chưa thấy thẻ. Xem túi và SP Point trước khi chạy lại |
 | *…no access card in the bag…* | Mua thẻ, hoặc bật **Buy one when the bag has none** |
 
 Nếu vẫn lỗi, bấm **Copy report** ngay sau khi lỗi xảy ra rồi gửi nội dung đó đi. Báo cáo không chứa tên hay mã nhân vật.
 
-Đường bay, đường đi và cài đặt được lưu ở `%APPDATA%\AceTrainer`. Cập nhật app không làm mất chúng.
+Đường bay và cài đặt được lưu ở `%APPDATA%\AceTrainer`. Cập nhật app không làm mất chúng.

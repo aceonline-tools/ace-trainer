@@ -3,7 +3,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from acetrainer.route import Recorder, Route, RouteError, Store
+from acetrainer.route import Recorder, Route, RouteError, Store, continues, flat
 from acetrainer.state import State
 
 
@@ -35,6 +35,54 @@ class RouteTest(unittest.TestCase):
                 Route("x", 1, points)
 
 
+class NewSpotTest(unittest.TestCase):
+    """The route found live: it ends with the landing, straight down to the ground."""
+    route = Route("a", 3003, [(1000, 900, 9000), (1000, 900, 5000), (2000, 660, 2000), (2000, 530, 2000)])
+
+    def highest(self, route, since):
+        return min(p[1] for p in route.points[since:-1])
+
+    def test_a_little_further_does_not_go_along_the_ground(self):
+        for pos in ((2000, 530, 1700), (2150, 530, 2000), (1700, 560, 1800), (2000, 530, 2000)):
+            new = self.route.ending_at(pos, "b")
+            self.assertEqual((new.name, new.map, new.points[-1], new.exact), ("b", 3003, pos, True))
+            self.assertGreater(new.points[-2][1], 655)              # it leaves the old one before the landing
+            self.assertLess(new.last(), flat(self.route.points[-1], pos) + 200)
+        self.assertEqual((len(self.route.points), self.route.exact), (4, False))
+
+    def test_on_the_way_it_is_cut_there(self):
+        new = self.route.ending_at((1100, 800, 7000), "b")
+        self.assertEqual((new.points[0], new.points[-1], len(new.points)), ((1000, 900, 9000), (1100, 800, 7000), 3))
+        self.assertAlmostEqual(new.length, 2000, delta=100)
+
+    def test_too_near_to_the_start(self):
+        with self.assertRaisesRegex(RouteError, "too near"):
+            self.route.ending_at((1000, 700, 8800), "b")
+
+    def test_a_recording_from_the_spot_makes_it_longer(self):
+        for height in (530, 640):                       # begun on the ground, or while circling
+            r = Recorder(self.route)
+            for i in range(41):
+                r.add(at(2000 + 20 * i, min(700, height + 8 * i), 1950))
+            new = r.finish("b")
+            self.assertEqual((new.points[0], new.exact), (self.route.points[0], False))
+            self.assertAlmostEqual(new.points[-1][0], 2800)
+            self.assertGreater(self.highest(new, 1), 540)       # not down to the ground in between
+            self.assertAlmostEqual(new.length, self.route.length + 800, delta=250)
+        r = Recorder(self.route)
+        r.add(at(2000, 530, 1950))
+        with self.assertRaisesRegex(RouteError, "short"):
+            r.finish("b")
+
+    def test_when_a_recording_goes_on(self):
+        for state, wanted in ((at(2000, 530, 2000), True), (at(2200, 700, 1900), True), (at(2000, 530, 1600), False),
+                              (at(1000, 900, 9000), False), (at(2000, 530, 2000, map_id=9), False)):
+            self.assertEqual(continues(self.route, state), wanted, state.pos)
+        self.assertFalse(continues(None, at(1)))
+        loop = Route("round", 3003, [(1000, 600, 5000), (3000, 600, 5000), (1100, 600, 5100)])
+        self.assertFalse(continues(loop, at(1010, z=5010)))         # there it is a new one
+
+
 class RecorderTest(unittest.TestCase):
     def test_saves_a_point_every_100_units_and_the_end(self):
         r = Recorder()
@@ -63,6 +111,27 @@ class RecorderTest(unittest.TestCase):
 
 
 class StoreTest(unittest.TestCase):
+    def test_export_and_import(self):
+        with tempfile.TemporaryDirectory() as folder:
+            store, out = Store(Path(folder) / "here"), Path(folder) / "sent.json"
+            route = Route("Bãi", 3003, [(1, 2, 3), (900, 2, 3)], exact=True)
+            store.save(route)
+            before = route.path
+            store.write(route, out)
+            self.assertEqual(route.path, before)
+            got = store.read(out)
+            self.assertEqual((got.name, got.map, got.points, got.exact, got.path), ("Bãi", 3003, route.points, True, None))
+            store.save(got)
+            self.assertEqual([r.exact for r in store.load()[0]], [True, True])
+            for text in ("", "[1]", "{}", '{"name": "x", "map": Infinity, "points": [[1, 2, 3], [4, 5, 6]]}',
+                         '{"name": "x", "map": 1, "points": [[1, 2, 3], [4, 5, NaN]]}', '{"id": 5}', "[" * 100000):
+                out.write_text(text, "utf-8")
+                with self.assertRaisesRegex(RouteError, "not a route"):
+                    store.read(out)
+            out.write_bytes(b"\xff\xfe\x00")
+            with self.assertRaisesRegex(RouteError, "not a route"):
+                store.read(out)
+
     def test_round_trip_rename_delete_and_damaged_files(self):
         with tempfile.TemporaryDirectory() as folder:
             store = Store(Path(folder) / "new")

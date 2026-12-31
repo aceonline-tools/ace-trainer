@@ -12,10 +12,18 @@ SPACING = 100.0         # metres between saved points (1 in the game's world is 
 SHORTEST = 500.0        # a route shorter than this is a mistake
 EDGE = 120.0            # closer than this to the map edge the game takes over the mouse
 JUMP = 1000.0           # moving further than this between two readings is a warp
+AT_SPOT = 300.0         # a recording begun this near to the spot of the chosen route goes on from there
+LANDING, ASIDE = 300.0, 50.0    # a new end leaves the old route at most this much before the nearest place, as the old one may
+#                                 go down to the ground there, and only while that is hardly further away on the map
 
 
 class RouteError(Exception):
     """The message is shown to the user."""
+
+
+def flat(a, b):
+    """Distance on the map, without height."""
+    return math.hypot(a[0] - b[0], a[2] - b[2])
 
 
 def distance_to_segment(p, a, b):
@@ -27,8 +35,9 @@ def distance_to_segment(p, a, b):
 
 
 class Route:
-    def __init__(self, name, map_id, points, path=None):
-        self.name, self.map, self.path = name, map_id, path
+    def __init__(self, name, map_id, points, path=None, exact=False):
+        """exact: fly right up to the last point, which is in the air. Else it may be on the ground, where the player landed."""
+        self.name, self.map, self.path, self.exact = name, map_id, path, exact
         self.points = [tuple(map(float, p)) for p in points]
         if len(self.points) < 2 or not all(len(p) == 3 and all(map(math.isfinite, p)) for p in self.points):
             raise RouteError("This route has no usable points.")
@@ -56,12 +65,37 @@ class Route:
             best = min(best, (away, max(since, start + t * (end - start))))
         return best
 
+    def before(self, pos):
+        """The points up to where the way to this place leaves the route."""
+        way = leave = self.project(pos)[1]
+        most = flat(self.at(way), pos) + ASIDE
+        while leave > max(0.0, way - LANDING) and flat(self.at(leave - 10), pos) <= most:
+            leave -= 10
+        return [p for p, at in zip(self.points, self.ways) if at < leave - 1] + [self.at(leave)]
+
+    def ending_at(self, pos, name):
+        """A new route that leaves this one near a place and goes straight there."""
+        new = self.before(pos) + [pos]
+        if sum(map(math.dist, new, new[1:])) < SHORTEST:
+            raise RouteError("That is too near to the start of the route, so nothing was saved.")
+        return Route(name, self.map, new, exact=True)
+
+    def last(self):
+        """Length of the last straight piece."""
+        return math.dist(*self.points[-2:])
+
+
+def continues(route, state):
+    """Whether a recording begun here makes this route longer: the ship is at its spot, not at its start."""
+    return (route is not None and route.map == state.map and flat(route.points[-1], state.pos) <= AT_SPOT
+            and math.dist(route.points[-1], state.pos) < math.dist(route.points[0], state.pos))
+
 
 class Recorder:
-    """Collects points while the player flies."""
+    """Collects points while the player flies. after: the route that this makes longer, if any."""
 
-    def __init__(self):
-        self.map, self.points, self.last, self.length = None, [], None, 0.0
+    def __init__(self, after=None):
+        self.map, self.points, self.last, self.length, self.after = None, [], None, 0.0, after
 
     def add(self, state):
         if state.hp <= 0:
@@ -85,6 +119,10 @@ class Recorder:
     def finish(self, name):
         if self.last and self.last != self.points[-1]:
             self._append(self.last)
+        if self.after and self.length >= SPACING:           # its first point may be on the ground
+            return Route(name, self.map, self.after.before(self.points[0]) + self.points[1:])
+        if self.after:
+            raise RouteError("Too short, so nothing was saved. Fly from the old spot to the new one.")
         if self.length < SHORTEST:
             raise RouteError("Too short, so nothing was saved. Start at the respawn place and fly to your spot.")
         return Route(name, self.map, self.points)
@@ -101,21 +139,32 @@ class Store:
         routes, bad = [], []
         for path in sorted(self.folder.glob("route-*.json")):
             try:
-                data = json.loads(path.read_text("utf-8"))
-                routes.append(Route(str(data["name"]), int(data["map"]), data["points"], path))
-            except (OSError, ValueError, KeyError, TypeError, RouteError):
+                routes.append(self.read(path))
+                routes[-1].path = path
+            except (OSError, RouteError):
                 bad.append(path.name)
         return sorted(routes, key=lambda r: r.name.lower()), bad
+
+    def read(self, path):
+        """The Route in a file, which can be from somebody else. It belongs to no file here yet."""
+        try:
+            data = json.loads(Path(path).read_text("utf-8"))
+            return Route(str(data["name"])[:80], int(data["map"]), data["points"], exact=data.get("exact") is True)
+        except (ValueError, KeyError, TypeError, OverflowError, RecursionError, AttributeError, RouteError):
+            raise RouteError("That file is not a route.") from None
 
     def save(self, route):
         self.folder.mkdir(parents=True, exist_ok=True)
         if route.path is None:
             route.path = self.folder / f"route-{time.time_ns()}.json"
+        self.write(route, route.path)
+
+    def write(self, route, path):
         points = [[round(v, 1) for v in p] for p in route.points]
-        temporary = route.path.with_suffix(".tmp")      # so a crash cannot leave half a file
-        temporary.write_text(json.dumps({"name": route.name, "map": route.map, "points": points},
-                                        ensure_ascii=False), "utf-8")
-        os.replace(temporary, route.path)
+        temporary = Path(path).with_suffix(".tmp")      # so a crash cannot leave half a file
+        temporary.write_text(json.dumps({"name": route.name, "map": route.map, "points": points,
+                                         "exact": route.exact}, ensure_ascii=False), "utf-8")
+        os.replace(temporary, path)
 
     def delete(self, route):
         if route.path:

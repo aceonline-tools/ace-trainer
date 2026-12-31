@@ -8,6 +8,7 @@ from acetrainer.pilot import Command, Pilot, unit
 AHEAD = 350.0           # aim at the point this far along the route
 SLIDE = 1000.0          # at most this much further ahead when it is off the route
 ARRIVED = 200.0
+EXACT, PASSES = 60.0, 8.0       # a route with an exact end: this near to it, or this many seconds after ARRIVED
 SEARCH = 600.0          # how far ahead progress may move in one step, so crossings do not confuse it
 BLOCKED = (3.0, 100.0)  # seconds, metres: moving less than this means a wall or a stopped ship
 NO_PROGRESS = 12.0      # seconds without getting further along
@@ -35,7 +36,7 @@ class Flight:
         self.route, self.pad, self.pilot = route, pad, Pilot()
         self.way = self.off = 0.0
         self.began = self.arrived_at = None
-        self.circling = False
+        self.circling, self.near_at = False, None
         self.trace = []         # what happened, for the report
 
     def step(self, state, now):
@@ -93,7 +94,10 @@ class Flight:
             self.moved_from, self.moved_at = state.pos, now
         elif now - self.moved_at > BLOCKED[0]:
             raise Stopped("The ship is not moving. It may be against a wall.")
-        if math.dist(state.pos, self.route.points[-1]) < ARRIVED and self.way > self.route.length - 2 * ARRIVED:
+        away = math.dist(state.pos, self.route.points[-1])
+        if self.near_at is None and away < ARRIVED and self.way > self.route.length - 2 * ARRIVED:
+            self.near_at = now
+        if self.near_at is not None and (not self.route.exact or away < EXACT or now - self.near_at > PASSES):
             self.circling, self.arrived_at = True, now
             self.pad.beep()
 

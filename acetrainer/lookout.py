@@ -72,10 +72,6 @@ class Lookout:
         self.upright = _Drag(lambda pad, pixels: pad.drag(0, pixels), TALLEST)
         self.wanted, self.ready = STEEP, False          # ready: it looks down as wanted for walking
 
-    @property
-    def stuck(self):
-        return self.across.stuck
-
     def step_back(self, pos, view, pad, now):
         """Wheel out. True when it is far enough, or gets no further."""
         if self.wide or now < self.due:
@@ -100,17 +96,17 @@ class Lookout:
         self.due = now + 0.15
         return False
 
-    def turn(self, off, view, pad, now, enough=FACING):
+    def turn(self, off, view, pad, now):
         """Turn the camera by this many degrees to the right. off: how much is still missing, given anew each time.
 
         True when it is near enough or cannot be turned.
         """
-        return self._drag(self.across, "sideways", off, heading(view.m[2], view.m[10]), pad, now, enough)
+        return self._drag(self.across, "sideways", off, heading(view.m[2], view.m[10]), pad, now, FACING)
 
-    def tilt(self, off, view, pad, now, enough=SLACK):
+    def tilt(self, off, view, pad, now):
         """The same, by this many degrees further down."""
         self.ready = False
-        return self._drag(self.upright, "up and down", off, down(view), pad, now, enough)
+        return self._drag(self.upright, "up and down", off, down(view), pad, now, SLACK)
 
     def _drag(self, way, name, off, angle, pad, now, enough):
         if now < self.due:

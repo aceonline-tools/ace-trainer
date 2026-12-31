@@ -14,11 +14,11 @@ from acetrainer.farm import BOX, FLYING, KEY_C, Farm, GearReader, SiegeOff, prob
 from acetrainer.flight import Flight, Stopped
 from acetrainer.game import LANDED, AntiCheatActive, Camera, GameError
 from acetrainer.respawn import SAME_SPOT, Respawn, is_dead, pick_route
-from acetrainer.route import Recorder, RouteError
+from acetrainer.route import Recorder, RouteError, continues
 from acetrainer.shop import POINTS, PRICE, Shops
 from acetrainer.streets import CITIES, WAYS
 from acetrainer.threats import Threats
-from acetrainer.trip import CityTrip, TripRecorder
+from acetrainer.trip import CityTrip
 from acetrainer.zoom import CHANGED, NORMAL, SEARCHING, Look, Zoom
 
 STEP = 0.05
@@ -29,12 +29,14 @@ COUNT_FARMING = 0.1     # at the weapons and quick slots while farming
 FRONT = 30.0            # seconds to wait for the player to click into the game
 UNSEEN = 5.0            # seconds without the ship after which the camera view is left to the game
 LIFTS = 5               # presses of C to take off
+AT_EXACT = 150.0        # metres from an exact end that count as being there. For other routes it is SAME_SPOT
+LIFT = 100.0            # metres above a landed gear for the end of a route: C lands from less than 180 m
 GAP = 60.0              # seconds the ship may be gone during a flight that is part of the training
 HUNTED = 300.0          # seconds of hunting after which earlier deaths no longer count
 
 
 class Status(NamedTuple):
-    mode: str = "idle"                  # idle, recording, learning (a city trip), respawning,
+    mode: str = "idle"                  # idle, recording, respawning,
                                         # city, waiting (for the game window), flying, farming
     connected: bool = False
     game: str = "Enter your character ID."
@@ -67,7 +69,7 @@ class Mark(NamedTuple):
 class Worker:
     """connect(ident) -> (memory, ship); make_pad(pid) -> Pad; hotkeys() -> names pressed since the last call.
 
-    make_watcher(pad) -> something that notes the player's clicks; make_camera(memory) -> the game's camera.
+    make_camera(memory) -> the game's camera.
     make_threats(memory, address of the ship) -> what reads the missiles aimed at it.
     make_eye(memory) -> the camera again, for marks(), but found at once or not at all.
     make_bag(memory, address of the ship) -> what reads the bag. make_shops(memory) -> what reads the city's shops.
@@ -75,7 +77,7 @@ class Worker:
     make_zoom(pid) -> what changes the camera view. Only made once that is needed.
     """
 
-    def __init__(self, connect, make_pad, hotkeys, make_watcher=None, make_camera=Camera, now=time.monotonic,
+    def __init__(self, connect, make_pad, hotkeys, make_camera=Camera, now=time.monotonic,
                  sleep=time.sleep, make_threats=Threats, make_eye=lambda mem: Camera(mem, quick=True),
                  make_zoom=lambda pid: Zoom(pid).open(), make_bag=Bag, make_shops=Shops,
                  make_gear=GearReader):
@@ -87,12 +89,10 @@ class Worker:
         self._seen_at = 0.0                 # when the ship was last read
         self._make_eye, self._eye, self._eye_at = make_eye, None, 0.0
         self._make_threats, self._threats, self._threats_at = make_threats, None, 0.0
-        self._make_watcher, self._make_camera = make_watcher, make_camera
-        self._watcher = self._camera = None
+        self._make_camera, self._camera = make_camera, None
         self._camera_at = 0.0
-        self._trips, self._city_done = [], False
+        self._city_done = False
         self.ways = WAYS
-        self.toured = queue.Queue()         # finished city trips, for the window to save
         self._connect, self._make_pad, self._hotkeys, self._now, self._sleep = connect, make_pad, hotkeys, now, sleep
         self.status = Status()
         self.recorded = queue.Queue()       # finished routes, for the window to save
@@ -139,20 +139,16 @@ class Worker:
         """What to do at the spot, a farm.Plan. None: leave the hunting to the player."""
         self._orders.put(("farm", plan))
 
-    def know(self, trips):
-        """The recorded city trips, from old to new."""
-        self._orders.put(("trips", list(trips)))
-
-    def learn(self):
-        """Start or give up recording a city trip."""
-        self._orders.put(("trip", None))
-
     def restore_view(self):
         """Bring the normal view back although this run did not change it, because the app was killed while farming."""
         self._orders.put(("restore", None))
 
     def record(self):
         self._orders.put(("record", None))
+
+    def move_spot(self):
+        """Make a new route from the chosen one, which ends where the ship is now."""
+        self._orders.put(("spot", None))
 
     def start(self):
         """Start training: fly to the spot, return after each death, go back in when the time runs out."""
@@ -320,12 +316,10 @@ class Worker:
                 self._route, self._routes = value
             elif name == "record":
                 self._finish_recording() if self.status.mode == "recording" else self._begin_recording()
+            elif name == "spot":
+                self._move_spot()
             elif name == "start":
                 self._begin_training()
-            elif name == "trips":
-                self._trips = value
-            elif name == "trip":
-                self._begin_learning()
             elif name == "restore":
                 self._restore = True
             elif name == "farm":
@@ -366,8 +360,6 @@ class Worker:
         if not self._route:
             return self._set(text="Record a route first.", good=False)
         state, (limit, go, buy) = self.status.state, self._plan
-        if not self._trips and not any(self.ways.values()):
-            go = False
         self._buy = go and buy
         if state.map in CITIES and (not go or self._no_card()):
             return self._set(text=f"You are in the city and {self._missing_card() if go else 'access cards are off'}. "
@@ -388,7 +380,7 @@ class Worker:
             return                              # _work goes on from here
         if self._farm and self._at_spot(state):
             return                              # here, too
-        if math.dist(state.pos, self._route.points[-1]) <= SAME_SPOT:
+        if math.dist(state.pos, self._route.points[-1]) <= self._near():
             return self._set(text="You are at your spot. Hunt as you like.")
         self._start_flight(self._route, FRONT)
 
@@ -396,7 +388,10 @@ class Worker:
         """The height does not count, as the ground can be far below the spot."""
         spot = self._route and self._route.points[-1]
         return (bool(spot) and state.map == self._route.map
-                and math.hypot(state.pos[0] - spot[0], state.pos[2] - spot[2]) <= SAME_SPOT)
+                and math.hypot(state.pos[0] - spot[0], state.pos[2] - spot[2]) <= self._near())
+
+    def _near(self):
+        return AT_EXACT if self._route.exact else SAME_SPOT
 
     def _begin_farm(self):
         self._handed_over, self._gear_at = self._now(), 0.0
@@ -422,22 +417,13 @@ class Worker:
     def _begin_city(self, state):
         """In the city, with access cards to use."""
         self._city_done = True
-        trips, ways = [t for t in self._trips if t.city == state.map], self.ways.get(state.map, ())
-        problem = (f"No trip is recorded for city {state.map}. Record one with F7." if not trips and not ways
-                   else "Choose a route on the training map first." if not self._route or self._route.map in CITIES
-                   else "")
-        if problem:
-            self._pad.beep()
-            self._note(problem)
-            return self._set(text=problem, good=False)
         self._pad.beep()
-        try:
-            shops = self._make_shops(self._mem)
-        except GameError as e:
-            shops = None
-            self._note(f"shops: {e} The recorded clicks are used instead")
-        self._job = CityTrip(trips, self._route.map, self._bag, self._now(), self._note, shops, self._buy,
-                             state.map, ways)
+        if not self._route or self._route.map in CITIES:
+            text = "Choose a route on the training map first."
+            self._note(text)
+            return self._set(text=text, good=False)
+        self._job = CityTrip(state.map, self.ways[state.map], self._route.map, self._bag, lambda: self._make_shops(self._mem),
+                             self._now(), self._note, self._buy)
         self._set(mode="city", good=None)
 
     def _city(self, state):
@@ -461,39 +447,6 @@ class Worker:
         if view is None:
             self._camera = None
         return view
-
-    def _begin_learning(self):
-        if self.status.mode == "learning":
-            return self._finish("The city trip was not saved.", None)
-        if self.status.mode != "idle":
-            return
-        if not self.status.connected or self.status.state.map not in CITIES:
-            return self._set(text="Record this in the city, right after you arrive there.", good=False)
-        self._pad.bring()
-        size = self._pad.size()
-        if not size:
-            return self._set(text="Click into the game first, then press F7.", good=False)
-        self._job, self._watcher = TripRecorder(tuple(size)), self._make_watcher(self._pad)
-        self._city_done = True                  # the player is doing it by hand now
-        self._set(mode="learning", good=None, text="Go back in as usual. It saves by itself on the training map. "
-                                                   "F7 gives up.")
-
-    def _learn(self, state):
-        presses, view = self._watcher.take(), self._view()
-        for at, name, x, y in presses:
-            self._job.press(at, name, x, y, view)
-        try:
-            trip = self._job.add(state, self._now())
-        except RouteError as e:
-            return self._finish(str(e), False)
-        if trip and not any(a[4] for a in trip.npc):
-            return self._finish("The game's camera could not be read, so the trip was not saved. "
-                                "Please send Copy report.", False)
-        if trip:
-            self.toured.put(trip)
-            self._note(f"recorded a trip in city {trip.city}: from {[round(v) for v in trip.way[0]]} "
-                       f"to {[round(v) for v in trip.way[-1]]}, {len(trip.arrival)}+{len(trip.npc)} actions")
-            return self._finish(f"Saved a trip through city {trip.city}.", True)
 
     def _begin_return(self, state):
         """The gear is dead and nothing else is going on."""
@@ -524,13 +477,46 @@ class Worker:
         if not self.status.connected:
             return self._set(text="Not in the game yet.", good=False)
         self._pad.bring()
-        self._job = Recorder()
-        self._set(mode="recording", text="Fly to your spot, then press F8 again.", good=None)
+        after = self._route if self.status.state and continues(self._route, self.status.state) else None
+        self._job = Recorder(after)
+        self._set(mode="recording", good=None, text=self._recording_text())
+
+    def _recording_text(self):
+        old, far = self._job.after, f"{self._job.length:,.0f} m so far. " if self._job.length else ""
+        return (f"{far}This makes “{old.name}” longer. Fly to the new spot, then press F8 again." if old
+                else f"{far}Press F8 at your spot." if far else "Fly to your spot, then press F8 again.")
+
+    def _move_spot(self):
+        if self.status.mode != "idle":
+            return
+        state, old = self.status.state, self._route
+        trouble = ("Not in the game yet." if not self.status.connected or not state
+                   else "Press End first, then move the spot." if self.status.watching
+                   else "Record a route first." if not old
+                   else f"This route is for map {old.map}, but you are on map {state.map}." if state.map != old.map
+                   else "The gear is dead." if state.hp <= 0 else "")
+        if trouble:
+            return self._set(text=trouble, good=False)
+        x, y, z = state.pos
+        landed = state.phase == LANDED or state.phase == FLYING and self.status.gear and self.status.gear.on_ground
+        try:
+            route = old.ending_at((x, y + LIFT if landed else y, z), self._new_name(old.map, "new spot"))
+        except RouteError as e:
+            return self._set(text=str(e), good=False)
+        self.recorded.put(route)
+        self._note(f"moved the spot to {[round(v) for v in route.points[-1]]}, {route.last():.0f} m straight at the end")
+        self._pad.beep()
+        self._set(text=f"Saved as a new route of {route.length:,.0f} m that ends here. Its last {route.last():,.0f} m are a "
+                       "straight line: look that no hill is in between.", good=True)
+
+    @staticmethod
+    def _new_name(number, what=""):
+        return f"Map {number}, {datetime.now():%d %b %H:%M}" + (f", {what}" if what else "")
 
     def _finish_recording(self):
         recorder, self._job = self._job, None
         try:
-            route = recorder.finish(f"Map {recorder.map}, {datetime.now():%d %b %H:%M}")
+            route = recorder.finish(self._new_name(recorder.map, "longer" if recorder.after else ""))
         except RouteError as e:
             return self._set(mode="idle", text=str(e), good=False)
         self.recorded.put(route)
@@ -567,9 +553,6 @@ class Worker:
     def _finish(self, text, good, centre=False):
         """End whatever is going on, with everything released."""
         job, self._job = self._job, None
-        if self._watcher:
-            self._watcher.close()
-            self._watcher = None
         if self._pad:
             self._pad.release()
         if isinstance(job, Flight) and self.status.mode == "flying" and centre:
@@ -666,8 +649,6 @@ class Worker:
         mode = self.status.mode
         if mode == "city":
             self._city(state)
-        elif mode == "learning":
-            self._learn(state)
         elif mode == "respawning":
             text = self._job.step(state, self._now(), self._pad)
             if text is None:
@@ -679,7 +660,7 @@ class Worker:
                 self._job.add(state)
             except RouteError as e:
                 return self._finish(str(e), False)
-            self._set(text=f"{self._job.length:,.0f} m so far. Press F8 at your spot.")
+            self._set(text=self._recording_text())
         elif mode == "waiting":
             if self._pad.in_front():
                 self._take_off(state)

@@ -8,7 +8,7 @@ from acetrainer.bag import FIRST, Bag, Item, Window, card_worn, cards_in, clean
 from acetrainer.game import GameError
 from acetrainer.trip import CODES
 from tests.fake_city import CARD, CITY, TRAINING
-from tests.test_city import recorded
+from tests.test_city import ready
 from tests.test_game import BASE, HEAP, FakeMemory
 
 # read live on 2026-12-29
@@ -152,8 +152,7 @@ class ReadingTest(unittest.TestCase):
 
 class UsingTest(unittest.TestCase):
     def go(self, change=lambda game: None, seconds=60, **city):
-        rig = recorded(**city)
-        rig.worker._set(going_back=True)
+        rig = ready(**city)
         rig.game.push_to_city()
         change(rig.game)
         s = rig.run(seconds, until=lambda s: s.mode in ("flying", "idle") and rig.game.t > 1)

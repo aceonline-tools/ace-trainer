@@ -135,6 +135,27 @@ class CashShop(City):
 
 
 class ShopsTest(unittest.TestCase):
+    def test_a_window_is_open(self):
+        """Read live on 2026-12-31: the bag, the settings and the friends share one mark, two others have their own."""
+        city = CashShop()
+        for i, name in enumerate((shop.PILOT, shop.MISSIONS)):
+            city.vt[name] = city._class(name, 0xA000 + 0x400 * i)
+        main, pilot, missions = city.slots[MAIN_SLOT], city.object(shop.PILOT, 0x900), city.object(shop.MISSIONS, 0x100)
+        with self.assertRaises(GameError):
+            Shops(city).covered()
+        city.put(main + 424, "<Q", pilot)
+        city.put(main + 640, "<Q", missions)
+        shops = Shops(city)
+        self.assertFalse(shops.covered())               # the window behind `Cửa Hàng` is open, but that is told by open()
+        for at in (main + 2384, pilot + 2208, missions + 176):
+            city.put(at, "<i", 1)
+            self.assertTrue(shops.covered())
+            city.put(at, "<i", 7)
+            with self.assertRaisesRegex(GameError, "not laid out as expected"):
+                shops.covered()
+            city.put(at, "<i", 0)
+        self.assertFalse(shops.covered())
+
     def test_the_window_behind_the_button(self):
         city = CashShop()
         shops = Shops(city)

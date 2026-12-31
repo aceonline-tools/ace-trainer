@@ -13,6 +13,7 @@ TRIES = 4
 SETTLE = 1.0            # seconds alive before flying, so the new position is in
 LOST = 60.0             # seconds the ship may be missing from memory meanwhile
 SAME_SPOT = 500.0       # routes ending this close to each other lead to the same spot
+ON_IT = 300.0           # but no other one is taken when this near to the chosen one, whose spot may have been moved
 KEY_ESC = 0x01
 
 
@@ -24,6 +25,8 @@ def pick_route(chosen, routes, state):
     """The nearest route to the chosen one's spot, or None if the chosen one is for another map."""
     if chosen is None or chosen.map != state.map:
         return None
+    if chosen.project(state.pos)[0] <= ON_IT:
+        return chosen
     same = [r for r in routes if r.map == chosen.map and math.dist(r.points[-1], chosen.points[-1]) <= SAME_SPOT]
     return min([chosen] + same, key=lambda r: r.project(state.pos)[0])
 

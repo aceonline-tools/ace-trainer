@@ -9,7 +9,7 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 try:
     from PySide6.QtCore import Qt
     from PySide6.QtGui import QColor
-    from PySide6.QtWidgets import QApplication, QInputDialog, QLabel, QLayout, QMessageBox
+    from PySide6.QtWidgets import QApplication, QFileDialog, QInputDialog, QLabel, QLayout, QMessageBox
 except ImportError:
     raise unittest.SkipTest("needs PySide6")
 
@@ -99,6 +99,51 @@ class WindowTest(unittest.TestCase):
                 w.delete.click()
             self.assertEqual(w.routes.count(), left)
 
+    def test_move_the_spot_export_and_import(self):
+        rig, w = self.open()
+        w.store.save(Route("Bãi: 1/2", 3003, CANYON.points))
+        w._show_routes()
+        self.assertFalse(w.move_spot.isEnabled())       # not in the game
+        self.enter_id(rig, w)
+        self.assertTrue(w.move_spot.isEnabled())
+        self.assertIn("Record route", w.record.text())
+        end, rig.game.stopped = CANYON.points[-1], True
+        rig.game.pos = (end[0] + 250, end[1], end[2])
+        self.after(rig, w)
+        self.assertIn("Make route longer", w.record.text())
+        w.move_spot.click()
+        self.after(rig, w)
+        self.assertEqual((w.routes.count(), w.routes.currentData().points[-1]), (2, rig.game.pos))
+        self.assertIn("new spot", w.routes.currentText())
+        self.after(rig, w)
+        self.assertIs(rig.worker._route, w.routes.currentData())
+        self.assertIn("straight line", w.text.text())
+        rig.game.map = 5
+        self.after(rig, w)
+        self.assertFalse(w.move_spot.isEnabled())
+
+        out = self.folder / "out.json"
+        with mock.patch.object(QFileDialog, "getSaveFileName", return_value=(str(out), "")) as ask:
+            w.export.click()
+            w.routes.setCurrentIndex(next(i for i in range(2) if w.routes.itemText(i).startswith("Bãi")))
+            w.export.click()
+        self.assertTrue(ask.call_args[0][2].endswith("Bãi- 1-2.json"), ask.call_args)
+        self.assertEqual(w.store.read(out).name, "Bãi: 1/2")
+        self.assertEqual(w.routes.count(), 2)
+        w.store.delete(w.routes.currentData())
+        w._show_routes()
+        with mock.patch.object(QFileDialog, "getOpenFileName", return_value=(str(out), "")):
+            w.take.click()
+            self.assertEqual((w.routes.count(), w.routes.currentText(), w.message), (2, "Bãi: 1/2", ""))
+            out.write_text("{}", "utf-8")
+            w.take.click()
+        w.refresh()
+        self.assertEqual((w.routes.count(), w.text.text()), (2, "That file is not a route."))
+        for ask in ("getSaveFileName", "getOpenFileName"):
+            with mock.patch.object(QFileDialog, ask, return_value=("", "")):     # cancelled
+                (w.export if "Save" in ask else w.take).click()
+        self.assertEqual(w.routes.count(), 2)
+
     def test_both_route_lists_show_the_same_route(self):
         rig, w = self.open()
         for name in ("one", "two"):
@@ -137,7 +182,7 @@ class WindowTest(unittest.TestCase):
         self.after(rig, w)
         self.assertEqual((w.limit.value(), rig.worker.status.watching), (5, False))     # it never starts by itself
 
-    def test_city_trip_and_access_cards(self):
+    def test_access_cards(self):
         from tests.test_city import ROUTE, CityRig
         rig = CityRig()
         w = Window(rig.worker, self.folder)
@@ -146,19 +191,13 @@ class WindowTest(unittest.TestCase):
         w.store.save(ROUTE)
         w._show_routes()
         self.enter_id(rig, w)
-        self.assertTrue(w.use.isEnabled())              # the way is known without a recorded trip
+        self.assertTrue(w.use.isEnabled())              # the way is known without a recording
         self.assertEqual(w.use_note.text(), "5 in the bag, in any cell.")
-        self.assertEqual((w.steps[2].about.text(), self.opened(w)), ("Optional", []))
-        rig.worker.toured.put(rig.hand_trip())
-        w.refresh()
-        self.assertEqual((w.steps[2].about.text(), w.steps[2].mark.text(), self.opened(w)), ("1 trip", "✓", []))
+        self.assertEqual((len(w.steps), self.opened(w)), (2, []))           # nothing to set up for the cities
         self.assertEqual((w.use.isEnabled(), w.use.isChecked()), (True, True))
-        rig.run(3)
-        w.refresh()
-        self.assertEqual(w.use_note.text(), "4 in the bag, in any cell.")     # the trip used one
         w.main.click()
         self.after(rig, w)
-        self.assertIn("Cards 4", w.facts.text())
+        self.assertIn("Cards 5", w.facts.text())
         self.assertFalse(w.use.isEnabled())
         rig.game.push_to_city()
         self.after(rig, w, 3)
@@ -166,7 +205,7 @@ class WindowTest(unittest.TestCase):
         rig.run(60, until=lambda s: s.mode == "flying")
         rig.run(3)
         w.refresh()
-        self.assertIn("Cards 3", w.facts.text())
+        self.assertIn("Cards 4", w.facts.text())
         text = report_text(rig.worker.status, rig.worker.report, list(rig.worker.log), rig.worker.walk)
         self.assertIn("used an access card", text)
         self.assertIn("Last walk in the city", text)
@@ -178,10 +217,6 @@ class WindowTest(unittest.TestCase):
         again.timer.stop()
         self.addCleanup(again.close)
         self.assertFalse(again.use.isChecked())         # remembered
-        with mock.patch.object(QMessageBox, "question", return_value=QMessageBox.StandardButton.Yes):
-            w.forgets[0].click()
-        w.refresh()
-        self.assertEqual(w.steps[2].about.text(), "Optional")
 
     def test_buying_cards_is_off_until_ticked(self):
         from tests.test_city import ROUTE, CityRig
@@ -193,9 +228,7 @@ class WindowTest(unittest.TestCase):
         w._show_routes()
         self.enter_id(rig, w)
         self.assertEqual((w.buy.isChecked(), w.buy.isEnabled()), (False, True))
-        rig.game.with_points(5)
         rig.game.fill([121])
-        rig.worker.toured.put(rig.hand_trip())
         rig.game.with_points(5)
         self.after(rig, w, 3)
         self.assertTrue(w.buy.isEnabled())
@@ -238,10 +271,13 @@ class WindowTest(unittest.TestCase):
             if step.body.isHidden():
                 step.line.click()
             self.assertReadable(w)
-        tall = w.height()
-        w.tabs.setCurrentIndex(0)
-        self.assertReadable(w)
-        self.assertLess(w.height(), tall - 50)          # no empty room left over
+        heights = []
+        for n in (0, 1, 0, 1):
+            w.tabs.setCurrentIndex(n)
+            self.assertReadable(w)
+            heights.append(w.height())
+        self.assertGreater(abs(heights[0] - heights[1]), 50)
+        self.assertEqual(heights[:2], heights[2:])      # no empty room left over
         for n in range(2):                              # Windows refuses to make a window lower than this
             w.tabs.setCurrentIndex(n)
             self.app.processEvents()
@@ -250,6 +286,14 @@ class WindowTest(unittest.TestCase):
         for text in ("Short.", "The game window has another size than when the city trip was recorded " * 2, "Short."):
             w.over.show_over(rig.game.area(), "Top left", "Needs you", "red", text, "Home starts")
             self.assertReadable(w.over)
+
+    def test_cities_have_the_names_players_use(self):
+        rig, w = self.open()
+        self.enter_id(rig, w)
+        for number, name in ((1051, "Map BCU"), (1052, "Map ANI"), (9011, "Map 9011")):
+            rig.game.map = number
+            self.after(rig, w, 1)
+            self.assertIn(name, w.facts.text())
 
     def test_the_setup_is_there_when_every_step_is_closed(self):
         """Then no text on it wraps, and Qt gives no height for a width."""
@@ -471,9 +515,9 @@ class WindowTest(unittest.TestCase):
     def test_damaged_files_do_not_stop_it(self):
         (self.folder / "settings.json").write_text("[1", "utf-8")
         (self.folder / "route-1.json").write_text("{", "utf-8")
-        (self.folder / "city-1051-1.json").write_text("{\"city\": 1051}", "utf-8")
+        (self.folder / "city-1051-1.json").write_text("{", "utf-8")      # a trip saved by an older version: not used any more
         rig, w = self.open()
-        self.assertIn("city-1051-1.json", w.message)
+        self.assertNotIn("city", w.message)
         w.store.save(Route("good", 3003, CANYON.points))
         w._show_routes()
         w.refresh()
