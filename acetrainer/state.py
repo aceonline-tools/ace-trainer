@@ -12,3 +12,4 @@ class State(NamedTuple):
     hp_max: int
     map: int
     phase: int          # 0 flying, 3 fallen, 5 landed, which is also how it walks in a city
+    shield: float = 0.0

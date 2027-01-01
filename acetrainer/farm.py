@@ -13,10 +13,12 @@ from acetrainer.bag import MAIN, MAIN_SLOT, UID, WEAPON_PLACES, Wear, clean, tre
 from acetrainer.flight import KEY_S, Stopped, circle
 from acetrainer.game import LANDED, GameError, _is_address, _pointer, is_a, slot
 from acetrainer.pilot import Pilot
+from acetrainer.prey import Hunt
 
 SKILLS, WEAPON, SLOTS = b".?AVCSkill@@\0", b".?AVCWeaponItemInfo@@\0", b".?AVCINFGameMainQSlot@@\0"
 SHIP_SKILLS, SHIP_WEAPONS = 7320, (7464, 7472)      # in the ship: pointers to its skills, and to the two weapons
 WEAPON_ITEM, HEAT = 80, 104            # in a weapon: pointer to its item, or 0; double, seconds of fire until it overheats
+TIMER = 112                             # in a weapon: double, seconds since its last shot; stops when the next one may come
 ITEM_INFO, ITEM_COUNT, INFO_NAME = 32, 64, 9
 ALL_SKILLS = 8                          # in the skills: std::map of them
 SKILL_NUM, SKILL_REST, SKILL_STEP, SKILL_ON = 24, 88, 120, 124      # in one: number; double, ms to its next use; step; in use
@@ -50,6 +52,7 @@ SIEGES = 3                              # tries, if it was never seen on. An odd
 AGAIN = 5.0                             # seconds between presses of another skill that should be on
 LOW = 100, 0.15                         # shots, and share of the most seen, at which an ammo box is used
 QUIET = 0.5                             # seconds after a key before the next one; the gear is read again meanwhile
+AGAIN = 1.0                             # seconds until the mobs are looked at again after they could not be read
 UNREAD = 15.0                           # seconds without the gear being read
 REST, REST_SHARE = 1.5, 0.3             # let go with this many seconds, or this share, of fire left: a weapon must never
 #                                         overheat, even if this program is held up for a moment while the button is down.
@@ -62,6 +65,12 @@ COOL, HOT = 0.95, 0.3                   # a share that counts as cold; seconds o
 STEADY = 0.3                            # seconds without getting colder after which a weapon is cold, at the start
 DEAF = 0.7                              # seconds the button is down without the weapon getting warmer: press it again.
 #                                         The game takes a press as choosing the target of a skill that waits for one
+HELD_UP = 0.15                          # seconds without a look at the timers after which the button is simply held down
+LEAD = 0.02                             # seconds before a shot may come at which the button goes down: a bit more than a frame
+MISSED = 0.08                           # seconds the button is down without a shot that may come: the game did not take the press
+STILL = 0.06                            # seconds, longer than a frame, after which the timer of a weapon stands still
+ASIDE = 0.01                            # share of half the window. Windows makes a double click of two presses at one place,
+#                                         and the game does not fire then. So the cursor is a bit left and right of the middle by turns
 LET_GO = 0.3                            # seconds after which a weapon that was let go has to be silent
 UNHURT, KNOWN = 2.0, 0.4                # Shift, once the target was fired at for this many seconds without losing anything: it is
 #                                         too far away, or behind a hill. The game keeps a target until it is dead; Shift lets
@@ -81,6 +90,7 @@ class Plan(NamedTuple):
     distance: float = 1_000_000         # metres, for the camera
     fire: tuple = (WORN, WORN)          # what the left and the right button fire
     use: tuple = (*NAMES, *PET)
+    steal: bool = True                  # also shoot mobs that other players fire at
 
 
 class Weapon(NamedTuple):
@@ -144,6 +154,15 @@ class GearReader:
             raise GameError("The weapons cannot be read.")
         name = clean(self.mem.read(info + INFO_NAME, 80).split(b"\0")[0])
         return Weapon(name, count, heat, _pointer(self.mem, item + UID))
+
+    def timer(self, i):
+        """Seconds since the last shot of a weapon, or None if not known. Quick, for a look every few ms."""
+        try:
+            weapon = _pointer(self.mem, self.ship + SHIP_WEAPONS[i])
+            timer = struct.unpack("<d", self.mem.read(weapon + TIMER, 8))[0] if _is_address(weapon) else -1
+        except GameError:
+            return None
+        return timer if 0 <= timer < 60 else None
 
     def _skills(self):
         """Numbers of the skills in use, and of those that are cooling down."""
@@ -220,7 +239,7 @@ class Heat:
     """When to let go of a weapon, so that it does not overheat, and when its button has to be pressed again."""
 
     def __init__(self):
-        self.before, self.fell_at = 0.0, None
+        self.before, self.shots_before, self.fell_at = 0.0, 0, None
         self.full = self.last = 0.0
         self.changed_at, self.enough = None, float("inf")      # enough: fire left at which it fires again
         self.held, self.up_at, self.shots = False, None, None   # up_at: when its button was let go; shots: a bit later
@@ -252,14 +271,14 @@ class Heat:
 
     def deaf(self, weapon, held, now):
         """True if the button is down, but the game does not fire."""
-        fell, self.before = weapon.heat < self.before, weapon.heat
+        fell = weapon.heat < self.before or weapon.shots < self.shots_before
+        self.before, self.shots_before = weapon.heat, weapon.shots
         if not held or fell or not self.full or self.fell_at is None:
             self.fell_at = now
         if now - self.fell_at <= DEAF:
             return False
         self.fell_at = now
         return True
-
 
     def clings(self, weapon, held, now):
         """True if the button was let go, but the game goes on firing: a panel got to know of it instead of the ship."""
@@ -273,6 +292,39 @@ class Heat:
                 return True
             self.shots = weapon.shots
         return False
+
+
+class Trigger:
+    """When the button of a weapon has to be down, looked at every few ms.
+
+    The game warms a weapon up in each frame with the button down, and cools it in each other one. But it only looks at the
+    button when the next shot may come. So the button is up between two shots. That costs no shot, and the weapon cools more
+    than it warms up.
+    """
+
+    def __init__(self):
+        self.gap = 0.0                      # seconds between two shots
+        self.timer, self.since = None, 0.0  # since: when it changed
+        self.pressed = None                 # when the button went down
+
+    def down(self, timer, now):
+        """timer: seconds since the last shot, as the game counts them, or None if not known."""
+        if timer is None:
+            return True
+        if timer != self.timer:
+            self.timer, self.since = timer, now
+        elif now - self.since > STILL or timer > self.gap:
+            self.gap = timer                # it stops when the next shot may come, or when the game hangs: then it gets higher
+            #                                 again soon. Only what is seen twice counts, as the game may be changing it just now
+        if timer < self.gap - LEAD:
+            self.pressed = None
+            return False
+        if self.pressed is None:
+            self.pressed = now
+        waited = now - max(self.since, self.pressed)
+        if waited > MISSED + LEAD:          # it was up long enough for the game to see it
+            self.pressed = now
+        return waited <= MISSED
 
 
 class SiegeOff:
@@ -303,8 +355,11 @@ class SiegeOff:
 class Farm:
     """step() gives what to show. Raises Stopped, with everything released, when it cannot go on without the player."""
 
-    def __init__(self, plan, now, note, bag=lambda: None):
-        """bag: gives the bag.Bag, or None while there is none."""
+    def __init__(self, plan, now, note, bag=lambda: None, field=lambda: None):
+        """bag: gives the bag.Bag, or None while there is none. field: the prey.Field, or None: then Shift alone has to do."""
+        self.hunt, self.field, self.hunting = Hunt(plan.steal), field, False      # hunting: it chooses the mobs
+        self.hunt_at = now                  # not before this, as it could not be read
+        self.main = None                    # 0 left, 1 right: whose shots tell who hurts a mob
         self.plan, self.note, self.pilot, self.bag = plan, note, Pilot(), bag
         self.wearing, self.wears = None, 0  # the bag.Wear that is going on, and how many there were
         self.off = SiegeOff(now)
@@ -321,7 +376,9 @@ class Farm:
         self.due = {}                       # number of a skill -> when it may be pressed again
         self.sieges, self.seen, self.without = 0, False, False      # without: go on although it was never seen on
         self.tabs = self.boxes_used = 0
-        self.heats = [Heat(), Heat()]
+        self.heats, self.triggers = [Heat(), Heat()], [Trigger(), Trigger()]
+        self.aside = 0.0                    # where the cursor is, from the middle
+        self.firing, self.pulled_at = set(), -math.inf      # names of the buttons that fire; the last look at the timers
         self.most, self.shots, self.shot_at = [0, 0], None, now
         self.gear_at, self.called, self.said = now, False, set()
 
@@ -341,7 +398,9 @@ class Farm:
             raise
 
     def _step(self, state, gear, boxes, pad, now, weapons):
-        self.gear_at = now if gear else self.gear_at
+        self.gear_at, self.firing = now if gear else self.gear_at, set()
+        if state.hp <= 0 or gear is None or not pad.in_front():
+            self.hunt.pause()
         if state.hp <= 0:
             pad.release()
             return "The gear died."
@@ -372,26 +431,77 @@ class Farm:
             pad.cursor(0, 0)
             return "Landed."
         if self._wear(gear, pad, now):
+            self.hunt.pause()
             return "Changing the weapon."
-        pad.cursor(0, 0)
+        if not self.hunt.turn:
+            pad.cursor(self.aside, 0)
         if not self._siege(gear, pad, now):
             pad.button("left", False)
             pad.button("right", False)
+            self.hunt.pause()
             return f"Switching {NAMES[SIEGE]} on."
+        if self.hunt.turn:
+            return self._say(gear, boxes, now)      # pull() lets go of it
         for name, wanted, weapon, heat in zip(BUTTONS, self.plan.fire, gear.weapons, self.heats):
             fire = wanted is not NOTHING and weapon is not None and weapon.shots > 0 and heat.may_fire(weapon, now)
             if heat.overheated:
                 self._call(name, f"the {name} weapon overheated")
             if weapon and heat.deaf(weapon, fire, now):
                 fire = False                    # pressed again in the next step
-            pad.button(name, fire)
+            if fire:
+                self.firing.add(name)
+            if not fire or not heat.full or now - self.pulled_at > HELD_UP:     # else pull() does it
+                pad.button(name, fire)
             if weapon and heat.clings(weapon, fire, now):
                 self._call(f"{name} clings", f"the game went on firing the {name} weapon, so the cursor left the window")
                 pad.leave(name)
-        self._watch(gear, pad.buttons, now)
+        self._watch(gear, self.firing, now)
         if now >= self.quiet and not self._unlock(pad, now):
             self._one_key(gear, boxes, pad, now)
         return self._say(gear, boxes, now)
+
+    def pull(self, timer, pad, now):
+        """Between two steps, every few ms: the button down only when a shot may come. timer: GearReader.timer"""
+        if self._hunt(pad, now):
+            return
+        try:
+            for i, name in enumerate(BUTTONS):
+                if not self.heats[i].full:
+                    continue
+                on = self.triggers[i].down(timer(i), now)       # looked at during a rest too, as the timer stands still then
+                if name in self.firing:
+                    if on and name not in pad.buttons:
+                        self.aside = -self.aside or ASIDE
+                        pad.cursor(self.aside, 0)
+                    pad.button(name, on)
+            self.pulled_at = now
+        except GameError:                       # the next step says why
+            self.firing = set()
+            pad.release()
+
+    def _hunt(self, pad, now):
+        """True while the gear turns to another mob."""
+        field = self.field()
+        if self.firing:
+            self.main = next(i for i, name in enumerate(BUTTONS) if name in self.firing)
+        elif not self.hunt.turn:
+            self.hunt.pause()
+            return False
+        if field is None or now < self.hunt_at:
+            self.hunt.pause()
+            self.hunting = False
+            return False
+        try:
+            turning = self.hunt.step(field, self.main, pad, now)
+            self.hunting = True
+        except GameError:                       # Shift alone has to do for a moment
+            self.hunt.pause()
+            self.hunting, self.hunt_at = False, now + AGAIN
+            pad.release()
+            return False
+        if turning:
+            self.firing = set()
+        return turning
 
     def _land(self, state, pad, now):
         if self.landed:
@@ -472,7 +582,7 @@ class Farm:
             self.due[SIEGE] = now + SWITCH
         return False
 
-    def _watch(self, gear, buttons, now):
+    def _watch(self, gear, firing, now):
         """See whether the target is being hurt."""
         old, new, seconds, self.looked_at = self.target, gear.target, min(now - self.looked_at, 0.3), now
         main = next((name for name, on, w in zip(BUTTONS, self.plan.fire, gear.weapons) if on is not NOTHING and w and w.shots), None)
@@ -490,7 +600,7 @@ class Farm:
             self.tried = self.missed = 0.0
             self._reached(new)
         else:
-            firing = main in buttons            # the weapon that fires most of the time: a rest does not count
+            firing = main in firing             # the weapon that fires most of the time: a rest does not count
             self.missed += seconds * firing
             self.tried += seconds * (firing or self._in_vain(now))
 
@@ -506,7 +616,7 @@ class Farm:
 
     def _unlock(self, pad, now):
         """Shift, if the shots do not hurt the target. True if it was pressed."""
-        if self.target is None or now < self.unlock_at:
+        if self.hunting or self.target is None or now < self.unlock_at:
             return False
         known = self._in_vain(now)
         if self.tried < (KNOWN if known else UNHURT):
@@ -571,7 +681,10 @@ class Farm:
         if self.missed > NO_HITS:
             text += " No mob is hurt here: the spot may be too far away from them, or behind a hill."
             self._call("hits", f"no mob was hurt in {NO_HITS:.0f} s of firing")
-        if self.killed:
+        if self.hunt.won or self.hunt.lost:
+            text += f" {self.hunt.won:,} mob{'s' * (self.hunt.won != 1)} won"
+            text += f", {self.hunt.lost:,} lost to others." if self.hunt.lost else "."
+        elif self.killed:
             text += f" {self.killed:,} mob{'s' * (self.killed > 1)} killed."
         text += f" Ammo {' / '.join(f'{n:,}' for n in shots)}." if shots else ""
         if BOX in self.plan.use and self._low(gear):

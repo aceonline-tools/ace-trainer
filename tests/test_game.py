@@ -26,6 +26,7 @@ class FakeMemory:
         self.heap[SHIP + 48:SHIP + 96] = REAL
         struct.pack_into("<I", self.heap, SHIP + ID_AT, 6165)
         struct.pack_into("<if", self.heap, SHIP + ID_AT + 144, 7245, 7000.0)
+        struct.pack_into("<if", self.heap, SHIP + ID_AT + 152, 9283, 8100.5)
         struct.pack_into("<H", self.heap, SHIP + ID_AT + 172, 3003)
         self.searched = False
 
@@ -49,7 +50,7 @@ class ShipTest(unittest.TestCase):
         s = game.Ship(FakeMemory(game.SHIP_SLOT), 6165).read()
         self.assertEqual([round(v) for v in s.pos], [1968, 761, 2401])
         self.assertEqual([round(v, 2) for v in s.dir], [-0.02, 0.27, -0.96])
-        self.assertEqual((s.hp, s.hp_max, s.map, s.phase), (7000, 7245, 3003, 0))
+        self.assertEqual((s.hp, s.hp_max, s.shield, s.map, s.phase), (7000, 7245, 8100.5, 3003, 0))
 
     def test_ways_of_finding(self):
         for slot, searched in ((game.SHIP_SLOT, False), (0x5000, False), (None, True)):

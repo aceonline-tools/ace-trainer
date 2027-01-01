@@ -11,8 +11,8 @@ from pathlib import Path
 from PySide6.QtCore import QSize, Qt, QTimer
 from PySide6.QtGui import QIntValidator
 from PySide6.QtWidgets import (
-    QApplication, QCheckBox, QComboBox, QFileDialog, QFormLayout, QFrame, QHBoxLayout, QInputDialog, QLabel, QLineEdit, QMessageBox,
-    QPushButton, QSpinBox, QTabWidget, QVBoxLayout, QWidget,
+    QApplication, QCheckBox, QComboBox, QFileDialog, QFormLayout, QFrame, QHBoxLayout, QInputDialog, QLabel, QLineEdit, QMenu,
+    QMessageBox, QPushButton, QSpinBox, QTabWidget, QVBoxLayout, QWidget,
 )
 
 from acetrainer.farm_fields import FarmFields
@@ -22,7 +22,7 @@ from acetrainer.shop import PRICE
 from acetrainer.streets import CITIES
 from acetrainer.zoom import CHANGED
 
-VERSION = "0.16.0"
+VERSION = "0.19.0"
 ACCENT = "#4f46e5"
 GOOD, WAIT, BAD, QUIET = "#16a34a", "#d97706", "#e11d48", "#808080"      # readable on light and dark
 LINGER = 100            # refreshes (10 s) a result stays above the game when nothing is going on
@@ -30,6 +30,7 @@ LINGER = 100            # refreshes (10 s) a result stays above the game when no
 STYLE = f"""
 QFrame#card {{ background: palette(base); border: 1px solid rgba(128, 128, 128, 70); border-radius: 10px; }}
 QLabel#head {{ font-size: 18px; font-weight: 600; }}
+QLabel#order {{ font-weight: 600; }}
 QLabel#quiet {{ color: {QUIET}; }}
 QPushButton {{ padding: 6px 14px; }}
 QPushButton#main {{ font-size: 15px; font-weight: 600; padding: 10px; border-radius: 8px;
@@ -53,7 +54,7 @@ def report_text(status, report, log=(), walk=()):
     lines = [f"AceTrainer {VERSION}", f"Game: {status.game}", f"Now: {status.mode}, training {'on' if status.watching else 'off'}. {status.text}"]
     if status.state:
         s = status.state
-        lines.append(f"Ship: position {[round(v) for v in s.pos]}, map {s.map}, HP {s.hp:.0f}/{s.hp_max}, state {s.phase}")
+        lines.append(f"Ship: position {[round(v) for v in s.pos]}, map {s.map}, HP {s.hp:.0f}/{s.hp_max}, shield {s.shield:.0f}, state {s.phase}")
     if status.gear:
         gear = status.gear
         lines.append(f"Gear: {gear.weapons}, in use {sorted(gear.using)}, quick slots {[n for n in gear.slots if n]}, "
@@ -183,6 +184,31 @@ class Step(QWidget):
             self.mark.setStyleSheet(f"color: {GOOD if done else QUIET}; font-weight: 600")
 
 
+class Order(QWidget):
+    """Something to do in the game: what it is and how, with its button at the right."""
+
+    def __init__(self, title="", hint="", button=""):
+        super().__init__()
+        self.title, self.hint, self.button = label(title, name="order"), label(hint), QPushButton(button)
+        self.hint.setMinimumHeight(self.hint.fontMetrics().height() * 2 + 2)        # so the window does not jump
+        self.hint.setAlignment(Qt.AlignmentFlag.AlignTop)
+        self.button.setMinimumWidth(116)
+        words = QVBoxLayout()
+        words.setSpacing(2)
+        words.addWidget(self.title)
+        words.addWidget(self.hint)
+        box = QHBoxLayout(self)
+        box.setContentsMargins(0, 0, 0, 0)
+        box.setSpacing(12)
+        box.addLayout(words, 1)
+        box.addWidget(self.button, 0, Qt.AlignmentFlag.AlignTop)
+
+    def say(self, title, hint, button):
+        self.title.setText(title)
+        self.hint.setText(hint)
+        self.button.setText(button)
+
+
 class Window(QWidget):
     def __init__(self, worker, folder, put_over=None):
         super().__init__()
@@ -229,11 +255,11 @@ class Window(QWidget):
         self.farm.resized.connect(self._fit)
         self.main.clicked.connect(lambda: self.action())
         self.record.clicked.connect(worker.record)
-        self.rename.clicked.connect(self._rename)
         self.move_spot.clicked.connect(worker.move_spot)
-        self.export.clicked.connect(self._export)
-        self.take.clicked.connect(self._import)
-        self.delete.clicked.connect(self._delete)
+        self.rename.triggered.connect(self._rename)
+        self.export.triggered.connect(self._export)
+        self.take.triggered.connect(self._import)
+        self.delete.triggered.connect(self._delete)
         self.copy.clicked.connect(self._copy)
         for number, step in enumerate(self.steps):
             step.line.clicked.connect(lambda _=False, n=number: self._open_step(n))
@@ -305,25 +331,24 @@ class Window(QWidget):
         self.ident.setPlaceholderText("Mã nhân vật")
         self.ident.setMaximumWidth(160)
         self.game = label()
-        self.record, self.rename, self.delete = QPushButton(), QPushButton("Rename"), QPushButton("Delete")
         self.saved = QComboBox()
         self.saved.setModel(self.routes.model())
         for field in (self.routes, self.saved):         # a long name does not make the window wider
             field.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
-        self.manage = QWidget()
-        self.move_spot, self.export, self.take = QPushButton("Set spot here   F7"), QPushButton("Export"), QPushButton("Import")
-        manage = QVBoxLayout(self.manage)
-        manage.setContentsMargins(0, 0, 0, 0)
-        manage.setSpacing(10)
-        manage.addWidget(self.saved)
-        manage.addLayout(row(self.rename, self.export, self.delete))
-        manage.addWidget(label("To move the spot a little, land at the new place and press F7. For a longer way, press F8 at the "
-                               "old spot, fly to the new one, and press F8 again. Both save a new route and keep the old one."))
-        manage.addLayout(row(self.move_spot))
+            field.setPlaceholderText("No route yet")
+        self.more, menu = QPushButton("More"), QMenu(self)
+        self.more.setMenu(menu)
+        self.rename, self.export = menu.addAction("Rename…"), menu.addAction("Export to a file…")
+        self.take = menu.addAction("Import from a file…")
+        menu.addSeparator()
+        self.delete = menu.addAction("Delete…")
+        chosen = row(self.saved, self.more, stretch=False)
+        chosen.setStretch(0, 1)
+        self.moving, self.recording = Order("Move the spot", button="Set here   F7"), Order()
+        self.move_spot, self.record = self.moving.button, self.recording.button
         self.steps = [
             Step(1, "Character ID", row(self.ident), self.game),
-            Step(2, "Route to your spot", label("At the place where your gear respawns press F8, fly to your spot, "
-                                                "and press F8 again."), row(self.record, self.take), self.manage)]
+            Step(2, "Route to your spot", chosen, self.moving, self.recording)]
         page = Page()
         box = QVBoxLayout(page)
         box.setContentsMargins(8, 8, 8, 8)
@@ -411,6 +436,8 @@ class Window(QWidget):
             self.routes.addItem(route.name, route)
             if route.path.name == select:
                 self.routes.setCurrentIndex(self.routes.count() - 1)
+        if self.routes.currentIndex() < 0:              # Qt chooses none by itself when there is a placeholder
+            self.routes.setCurrentIndex(0)
         self.routes.blockSignals(False)
         self.saved.blockSignals(False)
         self._route_chosen()
@@ -497,7 +524,7 @@ class Window(QWidget):
             facts.append(f"Deaths {s.returns} of {self.limit.value()}")
             if s.going_back and s.cards is not None:
                 facts.append(f"Cards {s.cards}" + (" + 1 in use" if s.card_worn else ""))
-        life = [f"HP {s.state.hp:,.0f} / {s.state.hp_max:,}", f"Map {CITIES.get(s.state.map, s.state.map)}"] if s.connected and s.state else []
+        life = [f"HP {s.state.hp:,.0f} / Shield {s.state.shield:,.0f}", f"Map {CITIES.get(s.state.map, s.state.map)}"] if s.connected and s.state else []
         self.facts.setText("     ".join(life + facts))
         self._show_main(s, idle, training)
         self._show_fields(s, idle, training)
@@ -553,13 +580,23 @@ class Window(QWidget):
                          "Not connected" if self.ident.hasAcceptableInput() else "", GOOD if s.connected else QUIET)
         count = self.routes.count()
         second.show_state(count > 0, f"{count} route{'s' if count > 1 else ''}" if count else "")
-        if self.manage.isHidden() != (count == 0):
-            self.manage.setVisible(count > 0)
+        if self.moving.isHidden() != (count == 0):
+            self.moving.setVisible(count > 0)
             self._fit()
-        self.record.setText("Save route   F8" if s.mode == "recording" else "Make route longer   F8" if free and s.state
-                            and continues(self.routes.currentData(), s.state) else "Record route   F8")
-        self.move_spot.setEnabled(bool(free and count and s.state and s.state.map == self.routes.currentData().map))
-        self.take.setEnabled(idle and not training)
+        route, here = self.routes.currentData(), s.state.map if s.connected and s.state else None
+        other = route and here is not None and here != route.map
+        self.moving.hint.setText(f"This route is for map {CITIES.get(route.map, route.map)}. You are on {CITIES.get(here, here)}."
+                                 if other else "Land at the new place first. The old route is kept.")
+        self.move_spot.setEnabled(bool(free and route and here is not None and not other))
+        if s.mode == "recording":
+            self.recording.say("Recording", "Fly to your spot, then press F8 again.", "Save   F8")
+        elif free and s.state and continues(route, s.state):
+            self.recording.say("Make this route longer", "You are at its spot. Fly on, and press F8 again at the new one.",
+                               "Record   F8")
+        else:
+            self.recording.say("Record a new route", "Start where your gear respawns. Press F8 again at your spot.",
+                               "Record   F8")
+        self.more.setEnabled(idle and not training)
         self.record.setEnabled(free or s.mode == "recording")
         todo = [not self.ident.hasAcceptableInput(), not count]
         step = todo.index(True) if True in todo else -1

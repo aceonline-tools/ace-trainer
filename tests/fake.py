@@ -32,7 +32,7 @@ class FakeGame:
 
     # what the ship shows
     def state(self):
-        return State(self.pos, self.dir, self.up, self.hp, 900, self.map, 0 if self.hp > 0 else 3)
+        return State(self.pos, self.dir, self.up, self.hp, 900, self.map, 0 if self.hp > 0 else 3, 1200.0)
 
     def run(self, seconds):
         for _ in range(max(1, round(seconds / FRAME))):

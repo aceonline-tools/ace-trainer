@@ -1,6 +1,6 @@
 # Hướng dẫn sử dụng AceTrainer
 
-Dành cho bản 0.16.0. AceTrainer tự bay A-gear tới điểm train, hạ cánh và bắn quái. Nếu gear chết, app tự hồi sinh và bay
+Dành cho bản 0.19.0. AceTrainer tự bay A-gear tới điểm train, hạ cánh và bắn quái. Nếu gear chết, app tự hồi sinh và bay
 lại. Khi hết giờ thẻ vào map, app tự dùng thẻ mới (hoặc mua thẻ) rồi quay lại map train.
 
 > **Lưu ý:** chỉ farm ở map server cho phép auto, tức map "Cho Phép Auto" (9011), cần thẻ `Vé Vào Map Cho Phép Auto`.
@@ -49,11 +49,11 @@ Cách chọn điểm train:
 
 **Đổi điểm train** (đường cũ luôn được giữ lại, đường mới được chọn sẵn):
 
-- **Dời gần:** chọn đường cũ, hạ cánh ở chỗ mới rồi bấm **F7** (*Set spot here*). Đường mới tách khỏi đường cũ ở gần đó và bay
+- **Dời gần:** chọn đường cũ, hạ cánh ở chỗ mới rồi bấm **F7** (*Set here*). Đường mới tách khỏi đường cũ ở gần đó và bay
   thẳng tới chỗ mới. App báo đoạn thẳng dài bao nhiêu: nhìn xem giữa hai chỗ có núi không, vì app không biết né.
 - **Dời xa, hoặc có núi ở giữa:** tới điểm train cũ, bấm **F8**, tự bay tới chỗ mới, bấm **F8** lần nữa.
 
-**Export / Import:** *Export* lưu đường đang chọn ra file, *Import* lấy đường từ file, ví dụ để chép sang máy khác. File chỉ
+**Đổi tên, xoá, chép sang máy khác:** bấm nút **More** cạnh tên đường. *Export* lưu đường đang chọn ra file, *Import* lấy đường từ file. File chỉ
 có tên đường, số map và các điểm bay, không có thông tin của bạn.
 
 Đường đi trong hai thành phố BCU và ANI thì **không cần cài đặt gì**: app tự biết đường từ bất kỳ chỗ nào.
@@ -67,6 +67,7 @@ có tên đường, số map và các điểm bay, không có thông tin của b
 | **Left button / Right button** | Vũ khí cho chuột trái và chuột phải. Chọn vũ khí trong túi thì app tự thay sau khi hạ cánh | Vũ khí đang đeo |
 | **Use** | `Tấn Công Toàn Diện`, `Chống VK cao cấp`, `Hộp Đạn` | Tick cả ba |
 | **Pet** | Tự bật hai ô của PET: Auto skills, Auto supplies | Tick cả hai |
+| **Take mobs other players are shooting** | Giành quái người khác đang bắn | Tick nếu muốn nhiều đồ hơn |
 | **Zoom out to** | Độ xa của camera khi farm | 1,000,000 m |
 | **Use the next one when the time runs out** | Hết giờ thì tự dùng thẻ tiếp theo | Tick |
 | **Buy one when the bag has none** | Túi hết thẻ thì tự mua. **Mặc định tắt** | Tick nếu muốn chạy lâu |
@@ -97,8 +98,13 @@ Mỗi lần mở lại app, bạn phải bấm Home để chạy.
 
 ## 5. App tự làm những gì
 
-- **Giữ vũ khí không quá nhiệt:** bắn từng loạt và nghỉ trước khi tới điểm quá nhiệt.
-- **Bỏ qua quái bắn không tới:** bắn 2 giây mà quái không mất máu thì bấm Shift để đổi mục tiêu.
+- **Giữ vũ khí không quá nhiệt:** app nhấp chuột rất nhanh, chỉ giữ nút đúng lúc viên đạn kế tiếp sắp ra. Vũ khí bắn nhanh như
+  khi giữ chuột mà không nóng lên. Nếu vẫn nóng, app bắn từng loạt và nghỉ trước khi tới điểm quá nhiệt.
+- **Bỏ qua quái bắn không tới:** quái quá xa hoặc bị vật cản che thì app bỏ sau khoảng nửa giây, xoay gear sang con khác
+  có thể giết nhanh nhất. App đưa chuột sang bên một chút rồi bấm Shift để xoay, đó là bình thường.
+- **Giành quái:** game cho đồ người gây **nhiều sát thương nhất**, không phải người bắn phát cuối. App bắn cả quái người
+  khác đang bắn nếu còn thắng được, bỏ con đã thua, và bỏ con đã chắc thắng nếu có người khác đang bắn nốt (đồ vẫn về bạn).
+  Không muốn giành quái thì bỏ tick **Take mobs other players are shooting**.
 - **Nạp đạn:** dùng Hộp Đạn khi còn khoảng 15 % đạn.
 - **Gear chết:** chờ 8 giây, bấm Esc để hồi sinh, rồi bay lại điểm train.
 - **Hết giờ thẻ:** chờ 10 giây trong thành phố (bấm End để hủy), nhận tiếp tế, dùng thẻ, đi tới NPC dịch chuyển, vào lại
@@ -114,7 +120,7 @@ thẻ. Nhân vật không cần đi tới shop nào.
 - Chỉ mua khi túi không còn thẻ và cũng không có thẻ nào đang chạy.
 - Mỗi lần mua **một** thẻ 3 giờ, giá **2 SP Point**. App không bao giờ dùng DP và không mua nếu giá cao hơn.
 - Trước mỗi lần bấm, app đọc trong game đúng vật phẩm, đúng giá, đúng số lượng rồi mới bấm.
-- Đã chạy thử thật tới bước xác nhận, **chưa thử lần bấm mua cuối cùng**. Lần mua đầu tiên bạn nên ngồi xem.
+- Đã mua thật thành công một lần (2 SP Point), sau đó app tự đeo thẻ và quay lại map train.
 - Dưới 2 SP Point thì app dừng và kêu bíp. Hãy chuẩn bị đủ SP Point hoặc thẻ trước khi treo lâu.
 
 ## 6. Khi có lỗi

@@ -27,7 +27,7 @@ VIEW, SCALES, BACK = 80, 224, 284       # in the camera: view matrix, projection
 POS, UP, DIR, PHASE = 48, 72, 84, 216   # in the ship
 LANDED = 5                              # the PHASE while walking in a city
 HEAD = 220
-HP_MAX, HP, MAP = 144, 148, 172         # counted from the character ID
+HP_MAX, HP, SHIELD, MAP = 144, 148, 156, 172      # counted from the character ID
 INFO = 176
 OBJECT = 0x6000
 CHUNK = 4 << 20
@@ -184,13 +184,14 @@ class Ship:
             self.refused = "the ship is not at its old place"
             return None
         most, hp = struct.unpack_from("<if", info, HP_MAX)
+        shield = struct.unpack_from("<f", info, SHIELD)[0]
         phase = struct.unpack_from("<I", head, PHASE)[0]
         pos, up, direction = _vector(head, POS), _vector(head, UP), _vector(head, DIR)
         placed = pos is not None and max(map(abs, pos)) <= 1e5
         up = _straightened(up, direction)
         if placed and phase == LANDED and not (up and _is_unit(direction)):
             direction, up = (0.0, 0.0, 0.0), (0.0, 1.0, 0.0)        # happens in the city; it is invisible then
-            return State(pos, direction, up, hp, most, struct.unpack_from("<H", info, MAP)[0], phase)
+            return State(pos, direction, up, hp, most, struct.unpack_from("<H", info, MAP)[0], phase, shield)
         if not (placed and up and _is_unit(direction)):
             if hp > 0:
                 self.refused = f"odd position or direction: {pos}, {direction}, {_vector(head, UP)}, state {phase}"
@@ -198,7 +199,7 @@ class Ship:
             # A dead ship is moved by the death animation. It is not steered, so only HP and state matter.
             pos, direction, up = pos if placed else (0.0, 0.0, 0.0), (0.0, 0.0, 1.0), (0.0, 1.0, 0.0)
         return State(pos, direction, up, hp, most, struct.unpack_from("<H", info, MAP)[0],
-                     phase)
+                     phase, shield)
 
 
 class Camera:

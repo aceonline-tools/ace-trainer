@@ -104,19 +104,23 @@ class FarmFields(QObject):
         self.distance.setAccessibleName("Zoom out to")
         self.distance.setToolTip("From far away everything around the gear is in the middle of the picture, "
                                  "where the cursor is.\nOnly while it farms.")
+        self.steal = Line("Take mobs other players are shooting")
+        self.steal.check.setToolTip("The items of a mob go to whoever did the most damage to it.\nTicked: it also takes mobs that "
+                                    "can still be won, and leaves a won one to the others.\nNot ticked: it keeps away from "
+                                    "mobs that others were first at.\nOther players may not like it.")
         zoom = QWidget()
         box = QHBoxLayout(zoom)
         box.setContentsMargins(0, 0, 0, 0)
         box.addWidget(self.distance)
         box.addStretch(1)
         rows = [(text, self.fire[key]) for key, text, _ in BUTTONS]
-        rows += [("Use", self._group(NAMES)), ("Pet", self._group(PET)), ("Zoom out to", zoom)]
+        rows += [("Use", self._group(NAMES)), ("Pet", self._group(PET)), ("Mobs", self.steal), ("Zoom out to", zoom)]
         self._rows = [one for _, one in rows]
         form.addRow("At the spot", self.on)
         form.addRow("", self.note)
         for name, one in rows:
             form.addRow(name, one)
-        for check in (self.on, *(line.check for line in self.use.values())):
+        for check in (self.on, self.steal.check, *(line.check for line in self.use.values())):
             check.toggled.connect(lambda _: self.changed.emit())
         for weapons in self.fire.values():
             weapons.picked.connect(self.changed.emit)
@@ -143,11 +147,13 @@ class FarmFields(QObject):
         if not self.on.isChecked():
             return None
         return Plan(self.distance.value(), tuple(weapons.uid for weapons in self.fire.values()),
-                    tuple(number for number, line in self.use.items() if line.check.isChecked()))
+                    tuple(number for number, line in self.use.items() if line.check.isChecked()),
+                    self.steal.check.isChecked())
 
     def values(self):
         """To be remembered."""
         return {"on": self.on.isChecked(), "distance": self.distance.value(),
+                "steal": self.steal.check.isChecked(),
                 "fire": {key: [weapons.uid, weapons.name] for key, weapons in self.fire.items()},
                 "not": [str(number) for number, line in self.use.items() if not line.check.isChecked()]}
 
@@ -165,6 +171,7 @@ class FarmFields(QObject):
                     weapons.choose(uid, name)
         if type(values.get("distance")) is int and DISTANCES[0] <= values["distance"] <= DISTANCES[1]:
             self.distance.setValue(values["distance"])
+        self.steal.check.setChecked(values.get("steal") is not False)
         self.on.setChecked(values.get("on") is True)
 
     def show_state(self, s, free):
@@ -184,5 +191,5 @@ class FarmFields(QObject):
             text = [f"{s.boxes:,} in the bag"] if gear and number == BOX and s.boxes is not None else []
             line.say(", ".join(text + [f"key {key}" if key else ON_NO_SLOT]) if gear else "",
                      self._attention if gear and not key and line.check.isChecked() else "")
-        for field in (self.on, self.distance, *self.fire.values(), *(line.check for line in self.use.values())):
+        for field in (self.on, self.distance, self.steal.check, *self.fire.values(), *(line.check for line in self.use.values())):
             field.setEnabled(free)

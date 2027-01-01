@@ -1,5 +1,6 @@
 """Farming from the ground: reading the gear, and a whole round in a fake game."""
 import math
+import random
 import struct
 import unittest
 from unittest import mock
@@ -86,7 +87,7 @@ class FakeFarm(FakeGame):
                 self.killed, self.locked, mob[1] = self.killed + 1, None, 1000      # another one comes
         self.frames += 1
         for i, name in enumerate(("left", "right")):
-            if name in self.buttons | self.clinging and self.at == (0, 0) and not (i == 0 and (self.hot or self.deaf)):
+            if name in self.buttons | self.clinging and math.hypot(*self.at) < 0.02 and not (i == 0 and (self.hot or self.deaf)):
                 self.fired[i] += 1 / 60
                 self.shots[i] = max(0, self.shots[i] - 2)
 
@@ -178,6 +179,61 @@ class FakeFarm(FakeGame):
         self.worn_plain = self.worn_plain and not self.buttons
 
 
+class FakeSalvos(FakeFarm):
+    """The left weapon as it was recorded on the live client: salvos of 3 shots, one each 35 ms, which go on without the
+    button once they have begun. Each frame with the button down warms it up, each other one cools it."""
+    GAP, SIZE, FRAME, each = 0.035, 3, 1 / 64, False       # each: it needs the button for every shot
+
+    def __init__(self, **more):
+        super().__init__(**more)
+        self.left, self.since, self.late, self.fires, self.shut = 0, 0.0, 0.0, 0, False
+        self.hiccups, self.misses, self.presses = False, 0, 0       # misses: each so many presses, one is not taken
+        self.pressed_at, self.ignored = (-9.0, (0, 0)), False       # the last press: when and where
+
+    def run(self, seconds):                     # any length of time, not only whole frames
+        self.late += seconds
+        while self.late >= self.FRAME:
+            self.late -= self.FRAME
+            self.t += self.FRAME
+            if not (self.hiccups and self.t % 5 < 0.1):     # the picture stands still
+                self._frame()
+
+    def _frame(self):
+        super()._frame()
+        self.heat, self.hot = self.kept if hasattr(self, "kept") else (self.heat, self.hot)
+        down = "left" in self.buttons and not self.ignored
+        if self.hot:
+            self.heat, self.left = min(self.cool, self.heat + self.cool * self.FRAME / 10), 0
+            self.hot = self.heat < self.cool
+        else:
+            self.heat = max(0.0, self.heat - self.FRAME) if down else min(self.cool, self.heat + self.cool * self.FRAME / 10)
+            if self.heat == 0:
+                self.hot, self.overheated = True, self.overheated + 1
+            self.since += self.FRAME
+            if self.since >= self.GAP and (self.left and (down or not self.each) or not self.left and down):
+                self.left, self.since = (self.left or self.SIZE) - 1, (self.since - self.GAP) * down     # as recorded
+                self.fires += 1
+            self.since = min(self.GAP, self.since)
+        self.kept = self.heat, self.hot
+
+    def button(self, name, on):
+        if name == "left" and on and name not in self.buttons:      # Windows makes a double click of it, which does not fire
+            (at, spot), here = self.pressed_at, tuple(share * half for share, half in zip(self.at, (504, 364)))
+            self.ignored = self.t - at < 0.5 and max(abs(a - b) for a, b in zip(spot, here)) <= 4
+            self.pressed_at = (-9.0 if self.ignored else self.t), here
+            self.presses += 1
+            self.ignored = self.ignored or bool(self.misses) and self.presses % self.misses == 0
+        super().button(name, on)
+
+    def timer(self, i):
+        if self.shut == "broken":
+            raise ValueError("odd")
+        return None if self.shut else self.since if i == 0 else 0.0
+
+    def sleep(self, seconds):
+        self.run(seconds)
+
+
 class FarmTest(unittest.TestCase):
     def rig(self, plan=Plan(), at=SPOT, start=True, **game):
         rig = Rig(FakeFarm, pos=at, **game)
@@ -251,6 +307,82 @@ class FarmTest(unittest.TestCase):
         rig.game.fired[0] = 0.0
         rig.run(60)
         self.assertGreater(rig.game.fired[0], 20)
+
+    def quickly(self, seconds, lag=lambda: 0.0, **about):
+        """Farm in real steps with the looks between them. Shots a second, as a share of what the button held down gives."""
+        rig = Rig(FakeSalvos, pos=SPOT)
+        game, worker = rig.game, rig.worker
+        for name, value in about.items():
+            setattr(game, name, value)
+        game.heat, game.boxes, worker._sleep = game.cool, 999, game.sleep
+        worker._make_bag, worker._make_zoom = lambda mem, address: game, lambda pid: mock.Mock(pid=7, status="")
+        worker.choose(CANYON, [CANYON])
+        worker.farm(Plan())
+
+        def go(until):
+            while game.t < until:
+                began = game.t
+                worker.step()
+                game.run(lag())
+                worker._pause(began + 0.05)
+        go(game.t + 0.3)
+        worker.start()
+        go(game.t + 40)
+        self.assertEqual(worker.status.mode, "farming", worker.status.text)
+        before, warm = game.fires, []
+        for _ in range(seconds):
+            go(game.t + 1)
+            warm.append(game.heat)
+        self.assertEqual(game.overheated, 0)
+        return rig, (game.fires - before) / seconds * game.GAP, min(warm)
+
+    def test_the_button_is_only_down_when_a_shot_may_come(self):
+        chance = random.Random(1)
+        for what, lag, about, least, cold in (
+                ("as recorded", lambda: 0.01, {}, 0.97, 0.9),
+                ("slow steps", lambda: 0.03, {}, 0.9, 0.9),
+                ("held up at times", lambda: chance.choice((0.01,) * 30 + (0.6,)), {}, 0.9, 0.5),
+                ("30 pictures a second", lambda: 0.01, {"FRAME": 1 / 30}, 0.75, 0.25),
+                ("144 pictures a second", lambda: 0.01, {"FRAME": 1 / 144}, 0.9, 0.9),
+                ("hiccups of the game", lambda: 0.01, {"hiccups": True}, 0.95, 0.9),
+                ("presses that are not taken", lambda: 0.01, {"misses": 150}, 0.95, 0.9),
+                ("gets hot soon", lambda: 0.01, {"cool": 8.0}, 0.7, 0.25),
+                ("one long salvo", lambda: 0.01, {"SIZE": 12}, 0.95, 0.9),
+                ("each shot needs the button", lambda: 0.01, {"each": True}, 0.95, 0.9),
+                ("single shots", lambda: 0.01, {"SIZE": 1, "GAP": 1.0}, 0.95, 0.9)):
+            with self.subTest(what):
+                rig, share, warm = self.quickly(60, lag, **about)
+                self.assertGreater(share, least)
+                self.assertGreater(warm / rig.game.cool, cold)
+                self.assertEqual(rig.game.leaves, 0)
+
+    def test_fires_in_bursts_when_the_timer_cannot_be_read(self):
+        _, share, _ = self.quickly(100, lambda: 0.01, shut=True)
+        self.assertGreater(share, 0.65)                         # 0.69 is all there is
+
+    def test_shots_come_sooner_or_later_than_before(self):
+        rig, _, _ = self.quickly(5)
+        for gap in (0.1, 0.035, 0.02, 0.1):                     # a skill comes and goes
+            rig.game.GAP, before = gap, rig.game.fires
+            end = rig.game.t + 20
+            while rig.game.t < end:
+                rig.worker.step()
+                rig.worker._pause(rig.game.t + 0.05)
+            self.assertGreater((rig.game.fires - before) / 20 * gap, 0.9 if gap > 0.03 else 0.6, gap)
+            self.assertEqual(rig.game.overheated, 0)
+
+    def test_error_between_two_steps(self):
+        rig, _, _ = self.quickly(1)
+        rig.game.shut = "broken"
+        rig.worker._pause(rig.game.t + 0.05)
+        self.assertEqual((rig.game.buttons, rig.worker.status.mode), (set(), "idle"))
+        self.assertIn("odd", rig.worker.status.game)
+
+    def test_other_window_between_two_steps(self):
+        rig, _, _ = self.quickly(1)
+        with mock.patch.object(rig.game, "button", side_effect=GameError("not in front")):
+            rig.worker._pause(rig.game.t + 0.05)
+        self.assertEqual((rig.game.buttons, rig.worker.status.mode), (set(), "farming"))
 
     def test_each_weapon_gets_its_own_bursts(self):
         for cool in (3.0, 6.0, 12.0, 22.0, 60.0):               # seconds until it overheats; all of them cool in 10 s
@@ -675,7 +807,7 @@ class ReaderTest(unittest.TestCase):
         self.assertEqual(mem.read(main, 8), struct.pack("<Q", mem.vt[MAIN]))
         mem.weapons = []
         for at, name, count in zip(farm.SHIP_WEAPONS, ("Rantea [Lv10]", "Arien"), (6000, 5700)):
-            weapon, item, info = mem.object(farm.WEAPON, 128), mem.room(128), mem.room(128)
+            weapon, item, info = mem.object(farm.WEAPON, 160), mem.room(128), mem.room(128)
             mem.put(ship + at, "<Q", weapon)
             mem.put(weapon + 80, "<Q", item)
             mem.put(weapon + 104, "<d", 22.0 if count == 6000 else 0)
@@ -762,6 +894,16 @@ class ReaderTest(unittest.TestCase):
         mem.put(mem.ship + 3794, "<B", 0)
         gear = GearReader(mem, mem.ship).read()
         self.assertEqual((gear.weapons[1], gear.using, gear.cooling, gear.on_ground), (None, set(), set(), True))
+
+    def test_timer(self):
+        mem = self.client()
+        reader = GearReader(mem, mem.ship)
+        mem.put(mem.weapons[0] + 112, "<d", 0.035)
+        self.assertEqual(reader.timer(0), 0.035)
+        mem.put(mem.weapons[0] + 112, "<d", -7)
+        self.assertIsNone(reader.timer(0))
+        mem.put(mem.ship + farm.SHIP_WEAPONS[0], "<Q", 0)
+        self.assertIsNone(reader.timer(0))
 
     def test_another_layout_is_refused(self):
         for at, value, what in ((farm.SHIP_SKILLS, "weapons", "CSkill "), (farm.SHIP_WEAPONS[0], "skills", "CWeaponItemInfo")):

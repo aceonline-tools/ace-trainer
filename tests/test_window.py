@@ -58,13 +58,13 @@ class WindowTest(unittest.TestCase):
         self.assertEqual((w.tabs.currentIndex(), self.opened(w), w.head.text()), (1, [1], "Not set up yet"))
         self.assertFalse(w.main.isEnabled())
         self.enter_id(rig, w)
-        self.assertIn("HP 900 / 900     Map 3003", w.facts.text())
+        self.assertIn("HP 900 / Shield 1,200     Map 3003", w.facts.text())
         self.assertEqual((self.opened(w), w.steps[0].mark.text(), w.text.text()),
                          ([2], "✓", "Next: record a route to your spot."))
         self.assertFalse(w.main.isEnabled())
         w.record.click()
         self.after(rig, w)
-        self.assertIn("Save route", w.record.text())
+        self.assertEqual((w.recording.title.text(), w.record.text()), ("Recording", "Save   F8"))
         self.assertIn("Save route", w.main.text())
         for way in range(0, int(CANYON.length), 20):
             rig.game.pos = CANYON.at(way)
@@ -73,7 +73,7 @@ class WindowTest(unittest.TestCase):
         self.after(rig, w)
         self.assertEqual((w.routes.count(), w.saved.count(), self.opened(w)), (1, 1, []))
         with mock.patch.object(QInputDialog, "getText", return_value=(" Hẻm núi ", True)):
-            w.rename.click()
+            w.rename.trigger()
         rig.game.pos = CANYON.points[0]
         rig.worker.step()
         self.assertTrue(w.main.isEnabled() and "Start" in w.main.text())
@@ -81,7 +81,7 @@ class WindowTest(unittest.TestCase):
         self.after(rig, w, 5)
         self.assertEqual(w.head.text(), "Flying to your spot")
         self.assertIn("Stop", w.main.text())
-        for field in (w.routes, w.saved, w.rename, w.ident, w.limit, w.record):
+        for field in (w.routes, w.saved, w.more, w.move_spot, w.ident, w.limit, w.record):
             self.assertFalse(field.isEnabled())
         w.main.click()
         self.after(rig, w)
@@ -96,7 +96,7 @@ class WindowTest(unittest.TestCase):
         for answer, left in ((QMessageBox.StandardButton.No, 1), (QMessageBox.StandardButton.Yes, 0)):
             with mock.patch.object(QMessageBox, "question", return_value=answer):
                 w.delete.setEnabled(True)
-                w.delete.click()
+                w.delete.trigger()
             self.assertEqual(w.routes.count(), left)
 
     def test_move_the_spot_export_and_import(self):
@@ -106,11 +106,11 @@ class WindowTest(unittest.TestCase):
         self.assertFalse(w.move_spot.isEnabled())       # not in the game
         self.enter_id(rig, w)
         self.assertTrue(w.move_spot.isEnabled())
-        self.assertIn("Record route", w.record.text())
+        self.assertEqual(w.recording.title.text(), "Record a new route")
         end, rig.game.stopped = CANYON.points[-1], True
         rig.game.pos = (end[0] + 250, end[1], end[2])
         self.after(rig, w)
-        self.assertIn("Make route longer", w.record.text())
+        self.assertEqual(w.recording.title.text(), "Make this route longer")
         w.move_spot.click()
         self.after(rig, w)
         self.assertEqual((w.routes.count(), w.routes.currentData().points[-1]), (2, rig.game.pos))
@@ -121,27 +121,28 @@ class WindowTest(unittest.TestCase):
         rig.game.map = 5
         self.after(rig, w)
         self.assertFalse(w.move_spot.isEnabled())
+        self.assertEqual(w.moving.hint.text(), "This route is for map 3003. You are on 5.")
 
         out = self.folder / "out.json"
         with mock.patch.object(QFileDialog, "getSaveFileName", return_value=(str(out), "")) as ask:
-            w.export.click()
+            w.export.trigger()
             w.routes.setCurrentIndex(next(i for i in range(2) if w.routes.itemText(i).startswith("Bãi")))
-            w.export.click()
+            w.export.trigger()
         self.assertTrue(ask.call_args[0][2].endswith("Bãi- 1-2.json"), ask.call_args)
         self.assertEqual(w.store.read(out).name, "Bãi: 1/2")
         self.assertEqual(w.routes.count(), 2)
         w.store.delete(w.routes.currentData())
         w._show_routes()
         with mock.patch.object(QFileDialog, "getOpenFileName", return_value=(str(out), "")):
-            w.take.click()
+            w.take.trigger()
             self.assertEqual((w.routes.count(), w.routes.currentText(), w.message), (2, "Bãi: 1/2", ""))
             out.write_text("{}", "utf-8")
-            w.take.click()
+            w.take.trigger()
         w.refresh()
         self.assertEqual((w.routes.count(), w.text.text()), (2, "That file is not a route."))
         for ask in ("getSaveFileName", "getOpenFileName"):
             with mock.patch.object(QFileDialog, ask, return_value=("", "")):     # cancelled
-                (w.export if "Save" in ask else w.take).click()
+                (w.export if "Save" in ask else w.take).trigger()
         self.assertEqual(w.routes.count(), 2)
 
     def test_both_route_lists_show_the_same_route(self):
@@ -276,7 +277,7 @@ class WindowTest(unittest.TestCase):
             w.tabs.setCurrentIndex(n)
             self.assertReadable(w)
             heights.append(w.height())
-        self.assertGreater(abs(heights[0] - heights[1]), 50)
+        self.assertGreater(abs(heights[0] - heights[1]), 20)
         self.assertEqual(heights[:2], heights[2:])      # no empty room left over
         for n in range(2):                              # Windows refuses to make a window lower than this
             w.tabs.setCurrentIndex(n)
@@ -476,7 +477,7 @@ class WindowTest(unittest.TestCase):
         self.pick(left, 2)
         shield.check.setChecked(False)
         w.farm.distance.setValue(500_000)
-        self.assertEqual(w.farm.plan(), (500_000, (602, None), (SLOTS[0], SLOTS[9], SLOTS[18], SLOTS[19])))
+        self.assertEqual(w.farm.plan(), (500_000, (602, None), (SLOTS[0], SLOTS[9], SLOTS[18], SLOTS[19]), True))
         rig.run(3)
         w.main.click()
         rig.run(60, until=lambda s: "Firing" in s.text)

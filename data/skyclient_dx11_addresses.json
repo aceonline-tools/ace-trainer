@@ -268,6 +268,15 @@
    }
   },
   "CSceneData": {
+   "mobs": {
+    "offset": 192,
+    "type": "std::map, value = pointer CMonsterData",
+    "note": "all mobs up to about 5400 m away"
+   },
+   "other_players": {
+    "offset": 224,
+    "type": "std::map, value = pointer to a ship"
+   },
    "event_objects": {
     "offset": 896,
     "type": "std::vector of pointers CObjectChild",
@@ -522,7 +531,17 @@
    "fire_left": {
     "offset": 104,
     "type": "double",
-    "note": "seconds of fire until it overheats, back to full in 10 s; 0 for a weapon without heat"
+    "note": "seconds of fire until it overheats, back to full in 10 s; 0 for a weapon without heat. It falls in each frame with the button down"
+   },
+   "since_last_shot": {
+    "offset": 112,
+    "type": "double",
+    "note": "seconds; it stops when the next shot may come. Only then the button has to be down"
+   },
+   "salvo_left": {
+    "offset": 128,
+    "type": "int32",
+    "note": "shots still to come of the salvo; they come even without the button, but up to a frame later each"
    }
   },
   "CSkill": {
@@ -574,6 +593,11 @@
    }
   },
   "CMonsterData": {
+   "place_on_screen": {
+    "offset": 180,
+    "type": "i32[2]",
+    "note": "pixels of the game window. Not always renewed for mobs that are out of view"
+   },
    "position": {
     "offset": 48,
     "type": "f32[3]"

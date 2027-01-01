@@ -15,6 +15,7 @@ from acetrainer.flight import Flight, Stopped
 from acetrainer.game import LANDED, AntiCheatActive, Camera, GameError
 from acetrainer.respawn import SAME_SPOT, Respawn, is_dead, pick_route
 from acetrainer.route import Recorder, RouteError, continues
+from acetrainer.prey import Field
 from acetrainer.shop import POINTS, PRICE, Shops
 from acetrainer.streets import CITIES, WAYS
 from acetrainer.threats import Threats
@@ -22,6 +23,7 @@ from acetrainer.trip import CityTrip
 from acetrainer.zoom import CHANGED, NORMAL, SEARCHING, Look, Zoom
 
 STEP = 0.05
+QUICK = 0.004           # seconds between looks at the timers of the weapons while farming
 RETRY = 2.0             # seconds between tries to reach the game
 LOOK_AGAIN = 10.0       # seconds between tries to find the game's list of shots, and the bag
 COUNT = 2.0             # seconds between looks into the bag, and at the weapons and quick slots
@@ -74,13 +76,15 @@ class Worker:
     make_eye(memory) -> the camera again, for marks(), but found at once or not at all.
     make_bag(memory, address of the ship) -> what reads the bag. make_shops(memory) -> what reads the city's shops.
     make_gear(memory, address of the ship) -> what reads the weapons, skills in use and quick slots.
+    make_field(memory, address of the ship) -> what reads the mobs around.
     make_zoom(pid) -> what changes the camera view. Only made once that is needed.
     """
 
     def __init__(self, connect, make_pad, hotkeys, make_camera=Camera, now=time.monotonic,
                  sleep=time.sleep, make_threats=Threats, make_eye=lambda mem: Camera(mem, quick=True),
                  make_zoom=lambda pid: Zoom(pid).open(), make_bag=Bag, make_shops=Shops,
-                 make_gear=GearReader):
+                 make_gear=GearReader, make_field=Field):
+        self._make_field, self._field, self._field_at = make_field, None, 0.0
         self._make_gear, self._gear, self._gear_at = make_gear, None, 0.0
         self._farm = None                   # farm.Plan: what to do at the spot; None: leave it to the player
         self._make_shops = make_shops
@@ -189,11 +193,26 @@ class Worker:
             while not self._quit.is_set():
                 began = self._now()
                 self.step()
-                self._sleep(max(0.005, STEP - (self._now() - began)))
+                self._pause(began + STEP)
         finally:
             self._drop("Closed.")
             if self._zoom:
                 self._zoom.close(wait=1.0)
+
+    def _pause(self, until):
+        """Wait for the next step. While farming, the triggers are worked meanwhile."""
+        while True:
+            quick = self.status.mode == "farming" and self._gear is not None
+            if quick:
+                try:
+                    self._job.pull(self._gear.timer, self._pad, self._now())
+                except Exception as e:          # as in step()
+                    self._finish(f"Stopped by an error: {e}", False)
+                    self._disconnect(f"Error: {e}")
+            left = until - self._now()
+            self._sleep(max(0.004, min(left, QUICK) if quick else left))
+            if self._now() >= until:
+                return
 
     def step(self):
         try:
@@ -395,8 +414,19 @@ class Worker:
 
     def _begin_farm(self):
         self._handed_over, self._gear_at = self._now(), 0.0
-        self._job = Farm(self._farm, self._now(), self._note, lambda: self._bag)
+        self._job = Farm(self._farm, self._now(), self._note, lambda: self._bag, self._mobs_around)
         self._set(mode="farming", text="Landing.", good=None)
+
+    def _mobs_around(self):
+        """The prey.Field, or None. Farming goes on without it."""
+        if self._field is None and self._mem and self._now() >= self._field_at:
+            self._field_at = self._now() + LOOK_AGAIN
+            try:
+                self._field = self._make_field(self._mem, self._ship.address)
+            except Exception as e:
+                if not any(what.startswith("mobs:") for _, what in self.log):
+                    self._note(f"mobs: {e}")
+        return self._field
 
     def _leave_farm(self, why):
         """Something else has to be done now."""
@@ -568,7 +598,9 @@ class Worker:
                 self._pad.beep()
         if isinstance(job, Farm):               # its time counts as hunting, from when it began
             self._note(f"farming ended after {self._now() - self._handed_over:.0f} s, "
-                       f"{job.killed} mobs killed, {job.boxes_used} ammo boxes used, {job.unlocks} times another target: {text}")
+                       f"{job.killed} mobs killed, {job.boxes_used} ammo boxes used, {job.unlocks + job.hunt.turns} times another target"
+                       + (f" {job.hunt.why}, {job.hunt.won} won and {job.hunt.lost} lost to others" if job.hunt.turns else "")
+                       + f": {text}")
             if self._pad and self._pad.in_front():
                 self._pad.cursor(0, 0)          # otherwise a ship still in the air would go on turning
         if self.status.mode != "idle":
@@ -610,7 +642,7 @@ class Worker:
         if self._mem:
             self._mem.close()
         self._mem = self._ship = self._pad = self._camera = self._threats = self._eye = self._bag = None
-        self._gear, self._gear_at = None, 0.0
+        self._gear, self._gear_at, self._field, self._field_at = None, 0.0, None, 0.0
         self._retry_at, self._camera_at, self._threats_at, self._eye_at = self._now() + RETRY, 0.0, 0.0, 0.0
         self._bag_at = 0.0
         self._set(connected=False, game=why, state=None)

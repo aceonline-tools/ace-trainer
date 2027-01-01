@@ -12,7 +12,7 @@ First time: the Setup tab shows the steps one by one. Your character ID and one 
 
 | Key | What it does |
 | --- | --- |
-| F7 | Set spot here: a new route that ends where the ship is now |
+| F7 | Moves the spot here: a new route that ends where the ship is now |
 | F8 | Starts recording a route, and saves it. At the spot of the chosen route it makes that one longer |
 | Home | Start (F9 opens the game's settings) |
 | End | Stops everything. F10 does too, but it also opens a panel of the game |
@@ -37,7 +37,7 @@ Moving the spot (Setup tab, "Route to your spot"): the old route is always kept,
   above a landed gear. The app flies such a route up to 60 m from its end, other routes up to 200 m.
 - Further: press F8 within 300 m of the old spot, fly to the new one, press F8 again.
 
-"Export" writes the chosen route to a file, "Import" reads one, for example on another PC. The file has the name of the
+The button "More" next to the route renames and deletes it. "Export" writes the chosen route to a file, "Import" reads one, for example on another PC. The file has the name of the
 route, the map and its points, nothing about you.
 
 Moving the mouse or pressing other keys does not stop a flight. After it arrives, move the mouse to take over (not while
@@ -55,9 +55,13 @@ Farm only on maps where the server allows it: those that need the access card.
    the cursor.
 3. It switches Tấn Công Toàn Diện on and waits until the game lists it as in use, as a second press would switch it off.
    If it ends, it is switched on again.
-4. It holds the left and the right mouse button, for the weapons you chose, until End, a death, or the end of the time.
-   It reads the heat of each weapon and fires in bursts: it lets go when 30 % of a weapon's fire is left, so that it never
-   overheats, and fires again when another quarter is back. For the Rantea that is about 5.5 s of fire and 2.5 s of rest.
+4. It fires with the left and the right mouse button, for the weapons you chose, until End, a death, or the end of the time.
+   The game warms a weapon up while its button is down and cools it while it is up, but looks at the button only when the
+   next shot may come. So for a weapon with heat the app reads the time since its last shot every 4 ms, and has the button
+   down only from 20 ms before the next one. The Rantea then fires as fast as with the button held down (28 shots a second)
+   and does not get hot. The presses are 10 pixels apart by turns, as Windows makes a double click of two at one place,
+   which does not fire. If a weapon still gets hot, because it does so very fast or the PC shows less than about 40 pictures
+   a second, it fires in bursts: it lets go when 30 % of its fire is left, and goes on when another quarter is back.
    The game itself fires the right one only at what is in its range. If a weapon goes on firing after its button was let
    go, because a panel of the game took that click, the cursor leaves the window for a moment: then the game looks at the
    buttons again.
@@ -67,10 +71,16 @@ can be used again. All of them have to be on a quick slot, on any page; it turns
 of each. Repair and SP kits are left to the pet: "Pet" switches its two sockets on (auto skills, auto supplies) if they are
 off. Their keys switch them off as well, so they are only pressed while the game shows that they are off.
 
-The game keeps a target until it is dead, even if it is too far away or behind a hill. If two seconds of firing do not hurt
-the target, the app presses Shift, and the game takes another one. The window shows how many mobs were killed. If no mob is hurt
-for a minute, it says so: the spot is a bad one then. Choose an open place, not one next to a rock. The siege skill is switched off by the app to change a
-weapon or to take off, as the game allows neither while it is on.
+The game locks on to the nearest mob in front and keeps it until it is dead, even if it is too far away or behind a hill.
+The app leaves a mob that no shot hurts after about half a second of fire, and turns the gear to one that it can kill
+soonest: for that it moves the cursor aside for a moment, presses Shift, and moves it back when the gear points the right
+way. A mob that stands still behind something is left alone for five minutes. The game gives the items of a mob to whoever
+did the most damage to it, not to who fired last. So with "Take mobs other players are shooting" ticked, the app also fires
+at those, leaves one that it cannot win any more, and leaves one it has won already if somebody else is about to finish it.
+Without the tick it leaves the mobs that others were first at. The window shows how many mobs were killed, and how many of
+them were won or lost. If no mob is hurt for a minute, it says so: the spot is a bad one then. Choose an open place, not one
+next to a rock. The siege skill is switched off by the app to change a weapon or to take off, as the game allows neither
+while it is on.
 
 "Left button" and "Right button" list the weapons you wear and those in your bag, with their names and shots as the game
 has them. If you choose one from the bag, it is put on after landing: the app opens the bag and double-clicks it.
