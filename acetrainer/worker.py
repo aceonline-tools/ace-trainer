@@ -9,7 +9,7 @@ from collections import deque
 from datetime import datetime
 from typing import NamedTuple, Optional
 
-from acetrainer.bag import PORTAL, Bag, card_worn, cards_in, count_of, weapons_in
+from acetrainer.bag import PORTAL, Bag, card_worn, cards_in, count_of, weapons_in, wp_in
 from acetrainer.farm import BOX, FLYING, KEY_C, Farm, GearReader, SiegeOff, problem
 from acetrainer.flight import Flight, Stopped
 from acetrainer.game import LANDED, AntiCheatActive, Camera, GameError
@@ -54,6 +54,9 @@ class Status(NamedTuple):
     cards: Optional[int] = None         # access cards in the bag; None: not known
     points: Optional[int] = None        # SP Points in the bag, which buy them
     spi: Optional[int] = None           # the money in the bag; None: not known
+    wp: Optional[int] = None            # the WP in the boxes in the bag; None: not known
+    spi_won: int = 0                    # while farming, since training was started
+    wp_won: int = 0
     portals: Optional[int] = None       # portal items in the bag; None: not known
     card_worn: bool = False             # one is in use
     boxes: Optional[int] = None         # ammo boxes in the bag; None: not known
@@ -99,6 +102,7 @@ class Worker:
         self._farm = None                   # farm.Plan: what to do at the spot; None: leave it to the player
         self._make_shops = make_shops
         self._make_bag, self._bag, self._bag_at, self._worn = make_bag, None, 0.0, False
+        self._had = None                        # the SPI and WP at the last look, if that was while farming
         self._make_zoom, self._zoom, self._restore = make_zoom, None, False
         self._seen_at = 0.0                 # when the ship was last read
         self._make_eye, self._eye, self._eye_at = make_eye, None, 0.0
@@ -269,6 +273,16 @@ class Worker:
         if missiles != self.status.missiles:
             self._set(missiles=missiles)
 
+    def _count_won(self, state, spi, wp):
+        """Add what came in since the last look, if the gear was farming at both: fees and the warehouse do not count then,
+        nor does a bag that is still being filled after a change of the map."""
+        had, self._had = self._had, None
+        if self.status.mode != "farming" or state.map in CITIES or spi is None or wp is None:
+            return
+        self._had = spi, wp
+        if had and (spi > had[0] or wp > had[1]):
+            self._set(spi_won=self.status.spi_won + max(0, spi - had[0]), wp_won=self.status.wp_won + max(0, wp - had[1]))
+
     def _look_into_bag(self, state):
         """How many access cards there are. Like the missiles, trouble with it must not disturb a flight."""
         if not state or self._now() < self._bag_at:
@@ -280,10 +294,10 @@ class Worker:
             items = self._bag.items()
             cards, self._worn = len(cards_in(items)), card_worn(items)
             boxes, weapons = sum(i.count for i in items if i.number == BOX), weapons_in(items)
-            points, portals = count_of(items, POINTS), count_of(items, PORTAL)
+            points, portals, wp = count_of(items, POINTS), count_of(items, PORTAL), wp_in(items)
         except Exception as e:
             self._bag, self._bag_at, cards, self._worn = None, self._now() + LOOK_AGAIN, None, False
-            boxes = weapons = points = portals = None
+            boxes = weapons = points = portals = wp = None
             if not any(what.startswith("bag:") for _, what in self.log):
                 self._note(f"bag: {e}")
         try:
@@ -292,8 +306,10 @@ class Worker:
             spi = None
             if not any(what.startswith("SPI:") for _, what in self.log):
                 self._note(f"SPI: {e}")
-        if (spi, portals) != (self.status.spi, self.status.portals):
-            self._set(spi=spi, portals=portals)
+        self._count_won(state, spi, wp)
+        s = self.status
+        if (spi, wp, portals) != (s.spi, s.wp, s.portals):
+            self._set(spi=spi, wp=wp, portals=portals)
         s = self.status
         if (cards, self._worn, boxes, weapons, points) != (s.cards, s.card_worn, s.boxes, s.weapons, s.points):
             self._set(cards=cards, card_worn=self._worn, boxes=boxes, weapons=weapons, points=points)
@@ -414,7 +430,8 @@ class Worker:
         self._limit, self._death_done, self._city_done = limit, False, False
         self._note(f"training started on map {state.map}, {self.status.cards if go else 'no'} cards"
                    + (f", may buy with {self.status.points} SP Points" if self._buy else ""))
-        self._set(watching=True, returns=0, going_back=go, good=None, text="Starting.")
+        self._had = None
+        self._set(watching=True, returns=0, going_back=go, good=None, text="Starting.", spi_won=0, wp_won=0)
         self._pad.bring()
         if state.hp <= 0 or state.map in CITIES:
             return                              # _work goes on from here

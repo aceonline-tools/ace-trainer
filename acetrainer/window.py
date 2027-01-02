@@ -16,14 +16,14 @@ from PySide6.QtWidgets import (
 )
 
 from acetrainer.farm_fields import FarmFields
-from acetrainer.overlay import PLACES, Labels, Overlay
+from acetrainer.overlay import PLACES, Labels, Overlay, won_text
 from acetrainer.route import RouteError, Store, continues
 from acetrainer.shop import PRICE
 from acetrainer.store import FULL, KEEP
 from acetrainer.streets import CITIES
 from acetrainer.zoom import CHANGED
 
-VERSION = "0.21.1"
+VERSION = "0.22.1"
 ACCENT = "#4f46e5"
 GOOD, WAIT, BAD, QUIET = "#16a34a", "#d97706", "#e11d48", "#808080"      # readable on light and dark
 LEAST = 120             # pixels of a tab that stay in view however low the window is
@@ -671,7 +671,8 @@ class Window(QWidget):
         area = self.worker.area() if (busy or alarm) and self.place.currentIndex() else None
         key = "F8 saves" if s.mode == "recording" else "End stops" if training or not idle else "Home starts"
         said = (head, colour, text, "     ".join(facts + [key])) if busy else ("", colour, "", "")
-        self.over.show_over(area, self.place.currentText(), *said, alarm, s.missiles[0].away if s.missiles else 0.0)
+        self.over.show_over(area, self.place.currentText(), *said, alarm, s.missiles[0].away if s.missiles else 0.0,
+                            won_text(s) if training else "")
 
     def follow(self):
         """Keep the missile labels at the game's arrows while the view turns."""

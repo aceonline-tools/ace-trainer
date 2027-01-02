@@ -1,6 +1,6 @@
 # Hướng dẫn sử dụng AceTrainer
 
-Dành cho bản 0.21.1. AceTrainer tự bay A-gear tới điểm train, hạ cánh và bắn quái. Nếu gear chết, app tự hồi sinh và bay
+Dành cho bản 0.22.1. AceTrainer tự bay A-gear tới điểm train, hạ cánh và bắn quái. Nếu gear chết, app tự hồi sinh và bay
 lại. Khi hết giờ thẻ vào map, app tự dùng thẻ mới (hoặc mua thẻ) rồi quay lại map train.
 
 > **Lưu ý:** chỉ farm ở map server cho phép auto, tức map "Cho Phép Auto" (9011), cần thẻ `Vé Vào Map Cho Phép Auto`.
@@ -76,6 +76,12 @@ có tên đường, số map và các điểm bay, không có thông tin của b
 | **Status on the game** | Chỗ hiện trạng thái và cảnh báo tên lửa trên game. **Off** là tắt | Top centre |
 
 Các mục từ **Left button** tới **Zoom out to** chỉ hiện ra khi đã tick **Land and fire**.
+
+Khi đang train, chữ trên game có thêm một dòng về SPI và WP trong túi, ví dụ `SPI 1.9B (+12.3M)     WP 2.1M (+3.3K)`:
+
+- WP là tổng của mọi hộp WP trong túi (`Hộp 3WP`, `Hộp 30WP`, `Hộp 300WP`).
+- Trong ngoặc là số farm được từ lúc bấm Start. Trả phí hay gửi kho không làm số này giảm.
+- K là nghìn, M là triệu, B là tỷ. Phần lẻ bị cắt bớt, không làm tròn lên.
 
 **Kỹ năng, hộp đạn và hai ô PET phải nằm trên thanh phím nhanh**, trang nào cũng được. Mục nào hiện
 *not on a quick slot* thì kéo mục đó vào thanh phím nhanh trong game.

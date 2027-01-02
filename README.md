@@ -91,6 +91,10 @@ has them. If you choose one from the bag, it is put on after landing: the app op
 "Status on the game" is a small text above the game window. It is a separate window that clicks go through; nothing is
 drawn inside the game. It needs the game in a window or borderless; exclusive full screen hides it.
 
+While training is on, it also shows the SPI and the WP in your bag, for example `SPI 1.9B (+12.3M)     WP 2.1M (+3.3K)`. WP is
+the sum of all boxes (`Hộp 3WP`, `Hộp 30WP`, `Hộp 300WP`). In brackets: what came in while farming since you pressed
+Start. Fees and the warehouse do not change that. K is thousand, M million, B billion; the rest is cut off, not rounded.
+
 It also shows missiles aimed at you, even when training is off. Each attacker with missiles in the air gets a label at
 the game's own warning arrow, or under the attacker if it is in view: distance and seconds until the hit of its most
 urgent missile, and how many (×3). The colour follows that distance: green from 1000 m, over yellow to red at 100 m.

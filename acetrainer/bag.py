@@ -36,6 +36,8 @@ ALL, STARS = 7, 5                       # rows in view: on the tab with everythi
 
 CARD = "vào map cho phép auto"          # in the name of every access card, whatever its duration
 
+WP_BOX = re.compile(r"Hộp\s*(\d+)\s*WP", re.IGNORECASE)
+
 OPENS = 3                               # tries to open the bag; the last begins with Esc, in case a chat takes the I key
 CLICKS = 3                              # double clicks on an item
 TURNS = 40                              # turns of the wheel
@@ -84,6 +86,12 @@ def cards_in(items):
 def count_of(items, number):
     """How many of this item are in the bag, in all its cells."""
     return sum(i.count for i in items if i.number == number and not i.worn and i.cell >= FIRST)
+
+
+def wp_in(items):
+    """The WP in all boxes of it: each has its amount in the name."""
+    boxes = ((WP_BOX.fullmatch(i.name.strip()), i) for i in items if not i.worn and i.cell >= FIRST)
+    return sum(int(box[1]) * i.count for box, i in boxes if box)
 
 
 def weapons_in(items):

@@ -4,7 +4,7 @@ import time
 import unittest
 
 from acetrainer import bag
-from acetrainer.bag import FIRST, Bag, Item, Window, card_worn, cards_in, clean
+from acetrainer.bag import FIRST, Bag, Item, Window, card_worn, cards_in, clean, wp_in
 from acetrainer.game import GameError
 from acetrainer.trip import CODES
 from tests.fake_city import CARD, CITY, TRAINING
@@ -111,6 +111,14 @@ class ReadingTest(unittest.TestCase):
         self.assertEqual(cards_in([half, first, worn, half._replace(name="Vé Vào Map")]), [first, half])
         self.assertEqual((card_worn([half]), card_worn([worn])), (False, True))
         self.assertTrue(card_worn([worn._replace(worn=False)]))         # by its place alone
+
+    def test_wp_in_boxes(self):
+        boxes = [Item(1, 7034080, 115, False, "Hộp 3WP", 24440), Item(2, 7034090, 114, False, "Hộp 30WP", 22992),
+                 Item(3, 7034100, 113, False, "Hộp 300WP", 4686)]           # read live on 2027-01-02
+        others = [Item(4, 5, 116, False, "Thẻ Nâng Cấp Giáp WP", 9), Item(5, 6, 117, False, "Hộp Đạn", 50),
+                  Item(6, 7034100, 3, True, "Hộp 300WP", 1)]
+        self.assertEqual(wp_in(boxes + others), 2_168_880)
+        self.assertEqual(wp_in(others), 0)
 
     def test_the_store_has_moved_in_the_ship(self):
         client = Client(store_at=0xC00)

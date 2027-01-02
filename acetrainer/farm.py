@@ -693,7 +693,6 @@ class Farm:
             text += f", {self.hunt.lost:,} lost to others." if self.hunt.lost else "."
         elif self.killed:
             text += f" {self.killed:,} mob{'s' * (self.killed > 1)} killed."
-        text += f" Ammo {' / '.join(f'{n:,}' for n in shots)}." if shots else ""
         if BOX in self.plan.use and self._low(gear):
             if boxes == 0:
                 text += " No ammo box is left."

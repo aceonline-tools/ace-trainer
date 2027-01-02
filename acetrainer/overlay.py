@@ -15,6 +15,20 @@ ARROW = 10, 17          # the game draws an arrow this far right of and below it
 FAR, NEAR = 1000, 100   # metres: green from here on, red up to here
 
 
+def short(number):
+    """1,935,241,366 as 1.9B. Cut, not rounded: there is never less than it says."""
+    for size, letter in ((10 ** 9, "B"), (10 ** 6, "M"), (10 ** 3, "K")):
+        if number >= size:
+            return f"{number * 10 // size / 10:.1f}{letter}"
+    return str(number)
+
+
+def won_text(s):
+    """What is in the bag, and in brackets what farming brought since the start."""
+    parts = (("SPI", s.spi, s.spi_won), ("WP", s.wp, s.wp_won))
+    return "     ".join(f"{name} {short(has)}" + (f" (+{short(won)})" if won else "") for name, has, won in parts if has is not None)
+
+
 def spot(place, area, size):
     """Left and top for something of this size at this place in the game window."""
     left, top, width, height = area
@@ -129,10 +143,11 @@ class Overlay(Above):
 
     def __init__(self, put_over=None):
         super().__init__(put_over)
-        self.head, self.text, self.facts, self.alarm = QLabel(), QLabel(), QLabel(), QLabel()
-        self.labels = (self.head, self.text, self.facts, self.alarm)
+        self.head, self.text, self.won, self.facts, self.alarm = (QLabel() for _ in range(5))
+        self.labels = (self.head, self.text, self.won, self.facts, self.alarm)
         self.head.setStyleSheet("font-size: 14px; font-weight: 600; color: white")
         self.text.setStyleSheet("font-size: 12px; color: #e4e4e7")
+        self.won.setStyleSheet("font-size: 12px; color: #e4e4e7")
         self.facts.setStyleSheet("font-size: 12px; color: #c4c4cc")
         self.alarm.setStyleSheet("font-size: 14px; font-weight: 600")
         self.text.setWordWrap(True)
@@ -162,12 +177,12 @@ class Overlay(Above):
             label.heightForWidth(self.width() - 2 * SIDE) if label.wordWrap() else label.sizeHint().height()
             for label in shown)
 
-    def show_over(self, area, place, head, colour, text, facts, alarm="", away=0.0):
+    def show_over(self, area, place, head, colour, text, facts, alarm="", away=0.0, won=""):
         """area: the inside of the game window on the screen, or None to hide it. away: of the missile in alarm."""
         if not area or place not in PLACES[1:]:
             return self.hide()
         head = f'<span style="color:{colour}">●</span>&nbsp; {head}' if head else ""
-        for label, words in zip(self.labels, (head, text, facts, alarm)):
+        for label, words in zip(self.labels, (head, text, won, facts, alarm)):
             label.setText(words)
             label.setVisible(bool(words))
         if alarm:

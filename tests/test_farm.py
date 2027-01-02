@@ -47,7 +47,7 @@ class FakeFarm(FakeGame):
         self.silent = self.longest = 0.0        # seconds without fire from the left one: now, and at most
         self.pet, self.pet_works = set(PET), True       # its sockets that are on; None: cannot be read
         self.open, self.last, self.wear_works, self.worn_plain = False, (-9, None), True, True
-        self.money, self.cards, self.portals, self.leads = 200_000_000, 0, 0, True     # leads: whether the portal item works
+        self.loot, self.money, self.cards, self.portals, self.leads = [], 200_000_000, 0, 0, True     # leads: whether the portal item works
         self.arms = [Item(LEFT, 11, 2, True, "Rantea", 6000, 2), Item(RIGHT, 12, 4, True, "Arien", 5700, 4),
                      Item(BIG, 13, 104, False, "Tamuz Big Smash", 3500, 2), Item(SAME, 13, 127, False, "Tamuz Big Smash", 900, 2)]
 
@@ -158,7 +158,8 @@ class FakeFarm(FakeGame):
     def items(self):
         return [*self.arms, Item(1, BOX, 100, False, "Hộp Đạn", self.boxes),
                 *([Item(2, 9965201, 101, False, "Vé Vào Map Cho Phép Auto (3 Tiếng)")] if self.cards else []),
-                *([Item(3, PORTAL, 102, False, "Cổng Dịch Chuyển về Thành Phố", self.portals)] if self.portals else [])]
+                *([Item(3, PORTAL, 102, False, "Cổng Dịch Chuyển về Thành Phố", self.portals)] if self.portals else []),
+                *self.loot]
 
     def spi(self):
         return self.money
@@ -257,9 +258,45 @@ class FarmTest(unittest.TestCase):
             rig.worker.start()
         return rig
 
+    def test_counts_what_was_farmed(self):
+        rig = self.rig()
+        game, seen = rig.game, lambda: (rig.run(3).spi, rig.worker.status.wp, rig.worker.status.spi_won, rig.worker.status.wp_won)
+        game.money, game.loot = 1_900_000_000, [Item(7, 7034080, 110, False, "Hộp 3WP", 100), Item(8, 7034100, 111, False, "Hộp 300WP", 2)]
+        rig.run(90, until=lambda s: s.mode == "farming")
+        self.assertEqual(seen(), (1_900_000_000, 900, 0, 0))            # what was there before is not won
+        game.money += 5000
+        game.loot[0] = game.loot[0]._replace(count=110)
+        self.assertEqual(seen(), (1_900_005_000, 930, 5000, 30))
+        game.money -= 1_000_000                                         # spent: still won
+        game.loot.pop()
+        self.assertEqual(seen(), (1_899_005_000, 330, 5000, 30))
+        game.money += 7
+        self.assertEqual(seen()[2:], (5007, 30))
+        rig.worker.stop()
+        rig.run(1)
+        game.money += 1_000_000                                         # from the warehouse, by hand
+        self.assertEqual(seen()[2:], (5007, 30))                        # the last result stays to be read
+        rig.worker.start()
+        rig.run(90, until=lambda s: s.mode == "farming")
+        self.assertEqual(seen()[2:], (0, 0))                            # a new start counts anew
+
+    def test_a_bag_that_loads_is_not_won(self):
+        rig = self.rig()
+        game = rig.game
+        game.loot = [Item(8, 7034100, 111, False, "Hộp 300WP", 2)]
+        rig.run(90, until=lambda s: s.mode == "farming")
+        rig.run(3)
+        worker, state = rig.worker, rig.worker.status.state
+        for where, loot in ((1051, []), (1051, game.loot), (state.map, game.loot)):     # pushed to the city and back
+            game.loot = loot
+            worker._bag_at = 0
+            worker._look_into_bag(state._replace(map=where))
+        self.assertEqual((worker.status.wp, worker.status.wp_won), (600, 0))
+
     def firing(self, rig, seconds=60):
         s = rig.run(seconds, until=lambda s: "Firing" in s.text)
-        self.assertIn("Firing. Ammo", s.text)
+        self.assertTrue(s.text.startswith("Firing."), s.text)
+        self.assertNotIn("Ammo", s.text)                # the game shows it
         self.assertEqual((s.mode, rig.game.phase, rig.game.at), ("farming", LANDED, (0, 0)))
         self.assertIn(SIEGE, rig.game.using)
         return s
@@ -496,7 +533,7 @@ class FarmTest(unittest.TestCase):
         self.assertGreater(rig.game.killed, 100)
         self.assertEqual(rig.game.pressed.count(SHIFT), 0)
         self.assertNotIn("No mob is hurt", s.text)
-        self.assertRegex(s.text, r"Firing\. \d+ mobs killed\. Ammo")
+        self.assertRegex(s.text, r"Firing\. \d+ mobs killed\.")
 
     def test_learns_what_is_too_far(self):
         rig = self.rig()

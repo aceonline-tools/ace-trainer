@@ -13,11 +13,11 @@ try:
 except ImportError:
     raise unittest.SkipTest("needs PySide6")
 
-from acetrainer.overlay import PLACES, SIDE, colour_at
+from acetrainer.overlay import PLACES, SIDE, colour_at, short, won_text
 from acetrainer.route import Route
 from acetrainer.threats import Missile
 from acetrainer.window import LINGER, Window, report_text
-from acetrainer.worker import Mark
+from acetrainer.worker import Mark, Status
 from acetrainer.zoom import CHANGED
 from tests.test_flight import CANYON
 from tests.test_worker import Rig
@@ -350,8 +350,18 @@ class WindowTest(unittest.TestCase):
             self.assertLessEqual(QLayout.closestAcceptableSize(w, w.size()).height(), w.height(), n)
         self.assertEqual(w.width(), 480)
         for text in ("Short.", "The game window has another size than when the city trip was recorded " * 2, "Short."):
-            w.over.show_over(rig.game.area(), "Top left", "Needs you", "red", text, "Home starts")
-            self.assertReadable(w.over)
+            for won in ("", won_text(Status(spi=1_935_241_366, wp=888_888_888, spi_won=888_888_888, wp_won=88_888_888))):
+                w.over.show_over(rig.game.area(), "Top left", "Needs you", "red", text, "Home starts", won=won)
+                self.assertReadable(w.over)
+
+    def test_short_numbers(self):
+        for number, words in ((0, "0"), (999, "999"), (1000, "1.0K"), (12_399, "12.3K"), (999_999, "999.9K"), (1_000_000, "1.0M"),
+                              (2_168_880, "2.1M"), (999_999_999, "999.9M"), (1_935_241_366, "1.9B"), (2_000_000_000, "2.0B")):
+            self.assertEqual(short(number), words)
+        self.assertEqual(won_text(Status()), "")
+        self.assertEqual(won_text(Status(spi=1_935_241_366, wp=0)), "SPI 1.9B     WP 0")
+        self.assertEqual(won_text(Status(spi=5, wp=2_168_880, wp_won=330)), "SPI 5     WP 2.1M (+330)")
+        self.assertEqual(won_text(Status(wp=7)), "WP 7")              # the SPI cannot be read
 
     def test_cities_have_the_names_players_use(self):
         rig, w = self.open()
@@ -549,7 +559,11 @@ class WindowTest(unittest.TestCase):
         rig.run(1)
         w.refresh()
         self.assertEqual((w.head.text(), rig.game.buttons), ("Farming", {"left"}))
-        self.assertIn("Firing. Ammo", w.text.text())
+        self.assertIn("Firing.", w.text.text())
+        rig.game.money += 12_345
+        rig.run(3)
+        w.refresh()
+        self.assertEqual(w.over.won.text(), "SPI 200.0M (+12.3K)     WP 0")
         self.assertFalse(w.farm.on.isEnabled() or left.isEnabled())
         self.assertEqual((left.currentText(), right.currentText()), (
             f"Tamuz Big Smash, {rig.worker.status.gear.weapons[0].shots:,} shots, worn", "Do not fire"))
