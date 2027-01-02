@@ -1,6 +1,6 @@
 # Hướng dẫn sử dụng AceTrainer
 
-Dành cho bản 0.19.0. AceTrainer tự bay A-gear tới điểm train, hạ cánh và bắn quái. Nếu gear chết, app tự hồi sinh và bay
+Dành cho bản 0.21.1. AceTrainer tự bay A-gear tới điểm train, hạ cánh và bắn quái. Nếu gear chết, app tự hồi sinh và bay
 lại. Khi hết giờ thẻ vào map, app tự dùng thẻ mới (hoặc mua thẻ) rồi quay lại map train.
 
 > **Lưu ý:** chỉ farm ở map server cho phép auto, tức map "Cho Phép Auto" (9011), cần thẻ `Vé Vào Map Cho Phép Auto`.
@@ -71,6 +71,7 @@ có tên đường, số map và các điểm bay, không có thông tin của b
 | **Zoom out to** | Độ xa của camera khi farm | 1,000,000 m |
 | **Use the next one when the time runs out** | Hết giờ thì tự dùng thẻ tiếp theo | Tick |
 | **Buy one when the bag has none** | Túi hết thẻ thì tự mua. **Mặc định tắt** | Tick nếu muốn chạy lâu |
+| **Take it to the warehouse when nearly full** | Túi gần đầy SPI thì tự về thành phố gửi kho. **Mặc định tắt** | Tick nếu treo lâu |
 | **Stop after** | Dừng sau số lần chết liên tiếp này. Farm được 5 phút thì đếm lại từ đầu | 3 |
 | **Status on the game** | Chỗ hiện trạng thái và cảnh báo tên lửa trên game. **Off** là tắt | Top centre |
 
@@ -109,8 +110,20 @@ Mỗi lần mở lại app, bạn phải bấm Home để chạy.
 - **Gear chết:** chờ 8 giây, bấm Esc để hồi sinh, rồi bay lại điểm train.
 - **Hết giờ thẻ:** chờ 10 giây trong thành phố (bấm End để hủy), nhận tiếp tế, dùng thẻ, đi tới NPC dịch chuyển, vào lại
   map và farm tiếp. Phí tiếp tế và phí vào map trừ bằng SPI như khi bạn tự làm.
+- **Lệnh triệu tập chiến tranh:** hộp thoại hiện ra giữa màn hình thì app bấm Esc để đóng rồi bắn tiếp. App không bao giờ bấm
+  đồng ý. Khi bạn tự thoát game, app không đụng vào đồng hồ đếm ngược.
 - **Cửa sổ game đang mở trong thành phố:** túi đồ, tùy chọn, bạn bè, nhân vật hoặc nhiệm vụ đang mở thì app bấm Esc để đóng
   trước khi đi, không bấm gì bên trong.
+
+### Tự gửi SPI vào kho
+
+Túi chứa tối đa 2 tỷ SPI, kho của mỗi nhân vật cũng vậy. Khi bật **Take it to the warehouse when nearly full**:
+
+- Túi có từ **1,9 tỷ SPI**: app dùng một `Cổng Dịch Chuyển về Thành Phố`, đi tới nhà kho và gửi SPI, rồi quay lại farm.
+- App gửi lần lượt vào kho của cả 4 nhân vật, kho nào đầy thì sang kho tiếp theo. Trong túi luôn giữ lại **50 triệu SPI**.
+- Tất cả kho đều đầy: app kêu bíp một lần rồi farm tiếp để lấy đồ.
+- Nếu không gửi được, app vẫn quay lại farm và thử lại sau 1 giờ.
+- Cần có `Cổng Dịch Chuyển về Thành Phố` trong túi, và phải tick **Use the next one when the time runs out**.
 
 ### Tự mua thẻ
 
@@ -140,6 +153,7 @@ thẻ. Nhân vật không cần đi tới shop nào.
 | *The character is stuck at …* | Tự đi vài bước ra khỏi chỗ đó, rồi bấm Home |
 | *A window of the game stays open…* | Đóng cửa sổ đang mở trong game, bấm Home |
 | *The warp shop could not be used in 6 tries…* | Tự đi tới gần NPC dịch chuyển, rồi bấm Home |
+| *The map is not in view in the warp shop…* | Cửa sổ game quá nhỏ hoặc ô "Tìm map" đang có chữ. Phóng to cửa sổ game, xoá chữ, rồi bấm Home |
 | *The city cannot be read…* | Có thể game vừa cập nhật. Bấm **Copy report** và gửi đi |
 | *Could not buy an access card in 3 tries.* | Đóng các cửa sổ đang mở trong game, thử lại; hoặc tự mua thẻ |
 | *…none is in the bag. Look at it before you start again.* | App đã bấm mua nhưng chưa thấy thẻ. Xem túi và SP Point trước khi chạy lại |

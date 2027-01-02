@@ -7,8 +7,8 @@ from unittest import mock
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 try:
-    from PySide6.QtCore import Qt
-    from PySide6.QtGui import QColor
+    from PySide6.QtCore import QPoint, QPointF, QRect, Qt
+    from PySide6.QtGui import QColor, QWheelEvent
     from PySide6.QtWidgets import QApplication, QFileDialog, QInputDialog, QLabel, QLayout, QMessageBox
 except ImportError:
     raise unittest.SkipTest("needs PySide6")
@@ -236,7 +236,7 @@ class WindowTest(unittest.TestCase):
         self.assertNotIn("SP Points", w.use_note.text())
         w.buy.click()
         self.after(rig, w)
-        self.assertEqual(rig.worker._plan, (3, True, True))
+        self.assertEqual(rig.worker._plan, (3, True, True, False))
         self.assertIn("5 SP Points, enough to buy 2 more.", w.use_note.text())
         rig.game.with_points(1)
         self.after(rig, w, 3)
@@ -250,6 +250,33 @@ class WindowTest(unittest.TestCase):
         self.addCleanup(again.close)
         self.assertTrue(again.buy.isChecked())          # remembered
 
+    def test_taking_spi_to_the_warehouse_is_off_until_ticked(self):
+        from tests.test_city import ROUTE, CityRig
+        rig = CityRig(cards=2)
+        w = Window(rig.worker, self.folder)
+        w.timer.stop()
+        self.addCleanup(w.close)
+        w.store.save(Route("training", ROUTE.map, ROUTE.points))
+        w._show_routes()
+        self.enter_id(rig, w)
+        self.after(rig, w, 3)
+        self.assertEqual((w.bank.isChecked(), w.bank.isEnabled(), w.bank_note.text()), (False, True, "100,000,000 in the bag."))
+        w.bank.click()
+        self.after(rig, w, 3)
+        self.assertEqual(rig.worker._plan, (3, True, False, True))
+        self.assertIn("no portal item", w.bank_note.text())
+        rig.game.items[113] = rig.game.items[130]._replace(number=7009210, uid=9113, cell=113)
+        self.after(rig, w, 3)
+        self.assertNotIn("portal", w.bank_note.text())
+        w.use.click()
+        self.after(rig, w)
+        self.assertEqual((w.bank.isEnabled(), w.bank.isChecked()), (False, True))
+        self.assertIn("Needs the access cards", w.bank_note.text())
+        again = Window(rig.worker, self.folder)
+        again.timer.stop()
+        self.addCleanup(again.close)
+        self.assertTrue(again.bank.isChecked())         # remembered
+
     def assertReadable(self, widget):
         """No label is lower than its text needs."""
         for _ in range(3):
@@ -258,6 +285,44 @@ class WindowTest(unittest.TestCase):
             if one.isVisible() and one.text():
                 need = one.heightForWidth(one.width()) if one.wordWrap() else one.sizeHint().height()
                 self.assertGreaterEqual(one.height(), need, one.text())
+
+    def test_small_screen(self):
+        """It is never higher than the free part of the screen; the tab scrolls, and the big button stays in view."""
+        rig, w = self.open()
+        self.enter_id(rig, w)
+        w.farm.on.setChecked(True)
+        for high in (714, 560, 2000):
+            w._room = lambda high=high: QRect(0, 0, 1024, high)
+            w.move(300, 200)
+            w.show()
+            for n in (1, 0):
+                w.tabs.setCurrentIndex(n)
+                for _ in range(4):
+                    self.app.processEvents()
+            frame, bar = w.frameGeometry(), w.tabs.widget(0).verticalScrollBar()
+            self.assertLessEqual(frame.height(), high)
+            self.assertTrue(frame.top() >= 0 and frame.bottom() < high, frame)
+            self.assertEqual(bar.maximum() > 0, high < 1000, (high, bar.maximum(), w.height()))
+            self.assertLess(w.main.mapTo(w, w.main.rect().bottomLeft()).y(), 200)
+            self.assertReadable(w)
+            last = w.place
+            w.tabs.widget(0).ensureWidgetVisible(last)
+            self.assertTrue(w.tabs.widget(0).viewport().rect().contains(last.mapTo(w.tabs.widget(0).viewport(), last.rect().center())))
+
+    def test_the_wheel_scrolls_and_changes_nothing(self):
+        rig, w = self.open()
+        w._room = lambda: QRect(0, 0, 1024, 560)
+        w.farm.on.setChecked(True)
+        w.tabs.setCurrentIndex(0)
+        w.show()
+        for field in (w.limit, w.place, w.farm.distance):
+            field.clearFocus()
+            before = field.text() if hasattr(field, "text") else field.currentText()
+            middle = QPointF(field.rect().center())
+            self.app.sendEvent(field, QWheelEvent(middle, QPointF(field.mapToGlobal(middle)), QPoint(), QPoint(0, -120),
+                                                  Qt.MouseButton.NoButton, Qt.KeyboardModifier.NoModifier,
+                                                  Qt.ScrollPhase.NoScrollPhase, False))
+            self.assertEqual(field.text() if hasattr(field, "text") else field.currentText(), before)
 
     def test_no_text_is_cut_off(self):
         rig, w = self.open()

@@ -1,11 +1,12 @@
 """Reading the city's shops from memory laid out like the live client's."""
 import struct
 import unittest
+from unittest import mock
 
 from acetrainer import shop
 from acetrainer.bag import MAIN, MAIN_SLOT
 from acetrainer.game import GameError
-from acetrainer.shop import Shops
+from acetrainer.shop import Maps, Shops
 from tests.test_bag import Client
 from tests.test_game import BASE, HEAP
 
@@ -13,7 +14,12 @@ from tests.test_game import BASE, HEAP
 RECORD = "302300004e6861cc206469f263682063687579ead26e".ljust(88, "0") + "05001b045c675b5c"
 SNOWBOUND = "372300005e1c00005c67536e6f77626f756e645c67205c795b4243555d5c7900".ljust(96, "0") + "a0860100"
 AUTO = "33230000221c00005c7943686f20506865ec70204175746f5c7900".ljust(96, "0") + "a0860100"
+# of the warp shop, read live on 2027-01-02, with only these two maps. The window lists them the other way round
+LINES = (1, 0, 0, 9011, 0, 50, 50), (0, 0, 0, 9015, 1, 0, 0)
+AREAS = ((1028, 1, 1058, 31, 3, -1), (-18, 79, 152, 125, 2, 0), (136, 418, 156, 450, 1, 0), (-22, 418, 322, 450, 0, 0),
+         (340, 400, 684, 434, 0, 1))
 
+KNOWN = tuple((*area[:5], LINES[area[5]][3] if area[5] >= 0 else 0) for area in AREAS)
 
 OPEN = "0f270000" + "0" * 88            # the building record while the window behind `Cửa Hàng` is open: number 9999
 SOLD = ((9961734, 7000681, 25), (7043961, 7000681, 300), (shop.ACCESS, shop.POINTS, 2))        # item, paid with, how many
@@ -24,25 +30,28 @@ class City(Client):
         super().__init__()
         self.slots = {}
         at = {}
-        for i, name in enumerate((shop.SCENE, shop.PERSON, shop.FRAMES, shop.CITY, shop.OBJECT, shop.WARP, shop.BAR)):
+        for i, name in enumerate((shop.SCENE, shop.PERSON, shop.FRAMES, shop.CITY, shop.OBJECT, shop.WARP)):
             self.vt[name] = self._class(name, 0x7000 + 0x400 * i)
         for name, size in ((MAIN, 0x100), (shop.FRAMES, 0x200), (shop.CITY, 0x200), (shop.SCENE, 0x500),
-                           (shop.PERSON, 0xA00), (shop.WARP, 0x200), (shop.BAR, 0x100)):
+                           (shop.PERSON, 0xA00), (shop.WARP, 0x200)):
             at[name] = self.object(name, size)
         self.at = at
         self.slots = {MAIN_SLOT: at[MAIN], shop.SCENE_SLOT: at[shop.SCENE], shop.PERSON_SLOT: at[shop.PERSON]}
         self.put(at[MAIN] + 32, "<Q", at[shop.FRAMES])
         self.put(at[shop.FRAMES] + 344, "<Q", at[shop.CITY])
-        self.put(at[shop.WARP] + 184, "<Q", at[shop.BAR])
-        self.put(at[shop.BAR] + 96, "<4i", 327, 619, 601, 795)
-        self.put(at[shop.BAR] + 124, "<4i", 8, 21, 0, 0)
-        self.put(at[shop.BAR] + 160, "<i", 1)
+        self.lines, self.areas = self.room(28 * 2), self.room(24 * len(AREAS))
+        for i, line in enumerate(LINES):
+            self.put(self.lines + 28 * i, "<7i", *line)
+        for i, area in enumerate(AREAS):
+            self.put(self.areas + 24 * i, "<6i", *area)
+        self.lines_at = shop.LINES              # None: where the image has it
+        self.vectors = [struct.pack("<3Q", at, at + size, at + size) for at, size in ((self.lines, 56), (self.areas, 24 * len(AREAS)))]
         self.parts = [self.part(9, 9008, (1190, 375, 5635)), self.part(9, 9307, (635, 338, 5081)), self.part(3, 1, (0, 0, 0))]
         self.vector(at[shop.SCENE] + 896, [HEAP + 0x5000, self.parts[1]])
         for a, b in zip(self.parts, self.parts[1:]):            # only the middle one is in the list; it leads to the others
             self.put(a + 8, "<Q", b)
             self.put(b + 16, "<Q", a)
-        self.vector(at[shop.WARP] + 432, [self.blob(SNOWBOUND), self.blob(AUTO)])
+        self.vector(at[shop.WARP] + 448, [self.blob(SNOWBOUND), self.blob(AUTO)])
 
     def object(self, name, size):
         address = self.room(size)
@@ -75,6 +84,8 @@ class City(Client):
         self.put(city + 248, "<Q", self.blob(RECORD))
 
     def read(self, address, size):
+        if self.lines_at and address - BASE in (self.lines_at, self.lines_at + shop.AREAS):
+            return self.vectors[address - BASE != self.lines_at][:size]
         if address - BASE in self.slots:
             return struct.pack("<Q", self.slots[address - BASE])[:size]
         return super().read(address, size)
@@ -240,17 +251,43 @@ class ShopsTest(unittest.TestCase):
         self.assertEqual(shops.open(), (9008, True))
         maps = shops.maps()
         self.assertEqual(maps.maps, ((9015, "Snowbound [BCU]", 100000), (9011, "Cho Phép Auto", 100000)))
-        self.assertEqual((maps.rows, maps.first, maps.chosen), (8, 0, 1))
-        self.assertEqual((maps.spot(1), maps.spot(8)), ((464, 652), None))      # where it was clicked live
-        self.assertEqual(maps._replace(first=1).spot(1), (464, 630))
+        self.assertEqual(maps.areas, KNOWN)
+        self.assertEqual((maps.spot(9011, (1024, 687)), maps.spot(9015, (1024, 687))), ((282, 434), (644, 417)))   # clicked live
+        self.assertEqual((maps.spot(5, (1024, 687)), maps.spot(9011, (1024, 430))), (None, None))
+
+    def test_the_list_after_an_update(self):
+        """What can be clicked is at another place of the exe then, and may be empty at first."""
+        city = City()
+        city.open()
+        shops, city.lines_at = Shops(city), None
+        city.image[0x4D00:0x4D18] = city.vectors[1]             # fits, but there are no maps beside it
+        self.assertIsNone(shops.maps())
+        city.image[0x4E08:0x4E20], city.image[0x4E08 + shop.AREAS:0x4E20 + shop.AREAS] = city.vectors
+        with mock.patch("acetrainer.shop.time.monotonic", return_value=1e9):
+            self.assertEqual(shops.maps().areas, KNOWN)
+        self.assertEqual(shops.maps().areas, KNOWN)
+
+    def test_never_beside_the_row_of_the_map(self):
+        """Not on the star or what closes the window, and not where the window ends."""
+        maps = Maps(((7, "", 1),), ((0, 10, 200, 40, 0, 7), (150, 10, 170, 40, 1, 7)))
+        self.assertIsNone(maps.spot(7, (1024, 687)))
+        self.assertEqual(maps._replace(areas=maps.areas[:1]).spot(7, (1024, 687)), (160, 25))
+        self.assertEqual(maps._replace(areas=((702, 10, 1046, 40, 0, 7),)).spot(7, (1024, 687)), (984, 25))
+        self.assertIsNone(maps._replace(areas=((1000, 10, 1046, 40, 0, 7),)).spot(7, (1024, 687)))
 
     def test_another_layout_is_refused(self):
         city = City()
         city.open()
-        city.put(city.at[shop.BAR] + 96, "<4i", 0, 0, 0, 0)
-        with self.assertRaises(GameError):
-            Shops(city).maps()
-        city.put(city.at[shop.FRAMES] + 344, "<Q", city.at[shop.BAR])
+        for at, value in ((16, 4), (16, -1), (20, 2), (8, 1000)):           # kind, kind, map, right end
+            city.put(city.areas + at, "<i", value)
+            self.assertIsNone(Shops(city).maps(), (at, value))
+            city.put(city.areas, "<6i", *AREAS[0])
+        for line, at, value in ((0, 0, 0), (0, 12, 9015), (1, 0, 5)):       # the same map twice, another number, no such map
+            city.put(city.lines + 28 * line + at, "<i", value)
+            self.assertIsNone(Shops(city).maps(), (line, at, value))
+            city.put(city.lines + 28 * line, "<7i", *LINES[line])
+        self.assertTrue(Shops(city).maps())
+        city.put(city.at[shop.FRAMES] + 344, "<Q", city.at[shop.WARP])
         with self.assertRaisesRegex(GameError, "CINFCityBase"):
             Shops(city)
 

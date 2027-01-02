@@ -22,10 +22,19 @@ class Road(NamedTuple):
 # (1100, 5100). The shops of 1052 stand as in 1051, only at other coordinates.
 SHIFT = 20, 658, 70                     # from 1051 to 1052
 TO_WARP = (1350, 374, 5100), (1445, 374, 5215)      # from where one arrives
+TO_STORE = (1385, 374, 4955), (1415, 374, 4932), (1453, 374, 4924)      # beside the crowd in front of the warehouse, 20 m from a clerk
 # All the way round, for a start from anywhere else: things stand in the middle, but nothing on this circle
 AROUND = tuple((1100 + 320 * math.sin(math.radians(a)), 374, 5100 + 320 * math.cos(math.radians(a))) for a in range(0, 361, 10))
-WAYS = {city: tuple(Road(tuple(tuple(a + b for a, b in zip(p, shift)) for p in way)) for way in (AROUND, TO_WARP))
-        for city, shift in ((1051, (0, 0, 0)), (1052, SHIFT))}
+
+
+def _ways(*ways):
+    return {city: tuple(Road(tuple(tuple(a + b for a, b in zip(p, shift)) for p in way)) for way in ways)
+            for city, shift in ((1051, (0, 0, 0)), (1052, SHIFT))}
+
+
+WAYS, STORE_WAYS = _ways(AROUND, TO_WARP), _ways(AROUND, TO_STORE)
+
+
 class Streets:
     """All Roads of one city joined together, with the shortest way to the end of the last one."""
 
@@ -33,7 +42,7 @@ class Streets:
         self.points, self.next = [], {}
         edges, cells = defaultdict(list), defaultdict(list)
         for road in roads:
-            before = None
+            before, self.start = None, len(self.points)     # where the last road begins
             for p in self._even(road.way):
                 i = len(self.points)
                 self.points.append(p)

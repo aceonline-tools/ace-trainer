@@ -6,7 +6,7 @@ import unittest
 from unittest import mock
 
 from acetrainer import farm
-from acetrainer.bag import MAIN, MAIN_SLOT, Item, Window
+from acetrainer.bag import MAIN, MAIN_SLOT, PORTAL, Item, Window
 from acetrainer.farm import (BOX, KEY_C, KEYS, NOTHING, PET, PET_SKILLS, PET_SUPPLIES, SHIELD, SHIFT, SIEGE, TAB, WORN, Gear,
                              GearReader, Plan, Target, Weapon)
 from acetrainer.game import LANDED, GameError
@@ -47,6 +47,7 @@ class FakeFarm(FakeGame):
         self.silent = self.longest = 0.0        # seconds without fire from the left one: now, and at most
         self.pet, self.pet_works = set(PET), True       # its sockets that are on; None: cannot be read
         self.open, self.last, self.wear_works, self.worn_plain = False, (-9, None), True, True
+        self.money, self.cards, self.portals, self.leads = 200_000_000, 0, 0, True     # leads: whether the portal item works
         self.arms = [Item(LEFT, 11, 2, True, "Rantea", 6000, 2), Item(RIGHT, 12, 4, True, "Arien", 5700, 4),
                      Item(BIG, 13, 104, False, "Tamuz Big Smash", 3500, 2), Item(SAME, 13, 127, False, "Tamuz Big Smash", 900, 2)]
 
@@ -155,7 +156,12 @@ class FakeFarm(FakeGame):
 
     # the bag
     def items(self):
-        return [*self.arms, Item(1, BOX, 100, False, "Hộp Đạn", self.boxes)]
+        return [*self.arms, Item(1, BOX, 100, False, "Hộp Đạn", self.boxes),
+                *([Item(2, 9965201, 101, False, "Vé Vào Map Cho Phép Auto (3 Tiếng)")] if self.cards else []),
+                *([Item(3, PORTAL, 102, False, "Cổng Dịch Chuyển về Thành Phố", self.portals)] if self.portals else [])]
+
+    def spi(self):
+        return self.money
 
     def window(self):
         return Window(self.open, 317, 207, 7, 0)
@@ -169,6 +175,10 @@ class FakeFarm(FakeGame):
         size = self.size()
         i = next((i for i, item in enumerate(self.arms) if not item.worn and math.dist(
             self.window().spot(item.cell), (x * size[0], y * size[1])) < 3), None)
+        if self.open and double and self.portals and math.dist(self.window().spot(102), (x * size[0], y * size[1])) < 3:
+            assert self.phase == LANDED and not self.buttons
+            self.portals -= 1
+            self.map = 1051 if self.leads else self.map
         if not (self.open and double and self.wear_works and i is not None):
             return
         old = next(k for k, one in enumerate(self.arms) if one.worn and one.place == self.arms[i].place)
@@ -580,6 +590,13 @@ class FarmTest(unittest.TestCase):
             self.assertEqual(rig.game.pressed.count(CODES["I"]), 1)
             self.assertGreater(rig.game.fired[0], 5)
 
+    def test_waits_between_presses_of_a_skill_that_does_not_start(self):
+        rig = self.rig()
+        rig.game.works = False
+        rig.run(60, until=lambda s: SIEGE in rig.game.used)
+        rig.run(14)
+        self.assertIn(rig.game.used.count(SIEGE), (2, 3, 4))    # each 5 s, not each second
+
     def test_changes_the_weapon_while_the_skill_is_on(self):
         rig = self.rig()
         self.firing(rig)
@@ -632,6 +649,63 @@ class FarmTest(unittest.TestCase):
             s = rig.run(60, until=lambda s: s.good is False)
             self.assertEqual((s.mode, s.watching, s.going_back), ("idle", False, False))
             self.assertIn(text, s.text)
+
+    def rich(self, portals=3, store=True, **about):
+        """Farming, and now the bag gets nearly full of SPI."""
+        rig = self.rig(start=False)
+        rig.game.cards, rig.game.portals = 2, portals
+        rig.worker.plan(3, True, False, store)
+        rig.worker._make_shops = rig.worker._make_camera = mock.Mock()
+        for name, value in about.items():
+            setattr(rig.game, name, value)
+        rig.run(3)
+        rig.worker.start()
+        self.firing(rig)
+        rig.run(20)
+        self.assertEqual(rig.worker.status.mode, "farming")
+        rig.game.money = 1_900_000_000
+        return rig
+
+    def notes(self, rig):
+        return [what for _, what in rig.worker.log]
+
+    def test_leaves_with_a_portal_when_the_bag_is_nearly_full(self):
+        rig = self.rich()
+        s = rig.run(40, until=lambda s: s.mode == "city")
+        self.assertEqual((s.mode, rig.game.portals, rig.game.buttons), ("city", 2, set()), self.notes(rig))
+        self.assertIsNotNone(rig.worker._job.store)
+        self.assertEqual(rig.game.killed, 0)
+
+    def test_stays_when_there_is_no_way(self):
+        for about, text in (({"portals": 0}, "no portal item"), ({"leads": False}, "did not lead to the city")):
+            rig = self.rich(**about)
+            rig.run(90, until=lambda s: any(text in n for n in self.notes(rig)))
+            self.assertTrue([n for n in self.notes(rig) if text in n], self.notes(rig))
+            self.firing(rig)                                    # goes on
+            left = rig.game.portals
+            rig.run(60)
+            self.assertEqual((rig.worker.status.mode, rig.game.portals), ("farming", left))     # and does not try again soon
+            self.assertTrue(rig.worker.status.watching)
+
+    def test_stays_when_it_is_not_wanted(self):
+        rig = self.rich(store=False)
+        rig.run(30)
+        self.assertEqual((rig.worker.status.mode, rig.game.portals), ("farming", 3))
+
+    def test_dies_or_stops_on_the_way_to_the_city(self):
+        rig = self.rich()
+        rig.run(40, until=lambda s: s.mode == "leaving")
+        self.assertEqual(rig.press("stop").mode, "idle")
+        rig.run(20)
+        self.assertEqual((rig.game.map, rig.worker.status.watching), (3003, False))
+        rig = self.rich()
+        rig.run(40, until=lambda s: s.mode == "leaving")
+        rig.game.hp = 0
+        s = rig.run(5)
+        self.assertEqual(s.mode, "respawning")
+        rig.run(200, until=lambda s: s.mode == "farming")
+        s = rig.run(120, until=lambda s: s.mode == "city")      # then it goes
+        self.assertEqual(s.mode, "city", self.notes(rig))
 
     def test_weapon_that_cannot_be_put_on(self):
         rig = self.rig(Plan(fire=(BIG, WORN)))

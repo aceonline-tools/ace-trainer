@@ -1,79 +1,107 @@
 {
- "about": "SkyClient DX11, 64-bit. Data addresses and offsets measured on the running game by reading only, 2026-12-28 to 2026-12-31. No byte patterns. A game update can move the slots; the class names normally stay, so check the class of an object before using it.",
+ "about": "SkyClient DX11, 64-bit. Data addresses and offsets measured on the running game by reading only, 2026-12-28 to 2027-01-01. No byte patterns. A game update can move the slots; the class names normally stay, so check the class of an object before using it.",
  "client": {
   "process": "SkyClient.exe",
   "exe_base": 5368709120,
-  "exe_size": 30269440,
-  "timestamp": 1798646118,
+  "exe_size": 32452608,
+  "timestamp": 1798768059,
   "note": "timestamp is TimeDateStamp in the exe header; another value means another version, so check the slots again"
  },
  "how_to_read": "address of an object = 8-byte pointer stored at exe_base + exe_offset. All field offsets below are decimal bytes from the start of that object.",
  "slots": {
   "ship": {
    "class": "CShuttleChild",
-   "exe_offset": 17844008,
-   "exe_offset_hex": "0x1104728",
-   "address": 5386553128,
+   "exe_offset": 18454136,
+   "exe_offset_hex": "0x1199678",
+   "address": 5387163256,
    "note": "the player's own ship; also follows the character in a city"
   },
   "camera": {
    "class": "CCamera",
-   "exe_offset": 17843704,
-   "exe_offset_hex": "0x11045f8",
-   "address": 5386552824
+   "exe_offset": 18453832,
+   "exe_offset_hex": "0x1199548",
+   "address": 5387162952
   },
   "scene": {
    "class": "CSceneData",
-   "exe_offset": 17843688,
-   "exe_offset_hex": "0x11045e8",
-   "address": 5386552808
+   "exe_offset": 18453816,
+   "exe_offset_hex": "0x1199538",
+   "address": 5387162936
   },
   "character": {
    "class": "CCharacterChild",
-   "exe_offset": 17843888,
-   "exe_offset_hex": "0x11046b0",
-   "address": 5386553008,
+   "exe_offset": 18454016,
+   "exe_offset_hex": "0x1199600",
+   "address": 5387163136,
    "note": "the walking character in a city"
   },
   "database": {
    "class": "CAtumDatabase",
-   "exe_offset": 17843880,
-   "exe_offset_hex": "0x11046a8",
-   "address": 5386553000
+   "exe_offset": 18454008,
+   "exe_offset_hex": "0x11995f8",
+   "address": 5387163128
   },
   "application": {
    "class": "CAtumApplication",
-   "exe_offset": 17843936,
-   "exe_offset_hex": "0x11046e0",
-   "address": 5386553056,
+   "exe_offset": 18454064,
+   "exe_offset_hex": "0x1199630",
+   "address": 5387163184,
    "note": "the value used as game_main in the Prominence pack"
   },
   "game_main": {
    "class": "CINFGameMain",
-   "exe_offset": 17843944,
-   "exe_offset_hex": "0x11046e8",
-   "address": 5386553064,
+   "exe_offset": 18454072,
+   "exe_offset_hex": "0x1199638",
+   "address": 5387163192,
    "note": "the game's window manager"
   },
   "field_socket": {
    "class": "CFieldSocketManager",
-   "exe_offset": 17843968,
-   "exe_offset_hex": "0x1104700",
-   "address": 5386553088
+   "exe_offset": 18454096,
+   "exe_offset_hex": "0x1199650",
+   "address": 5387163216
   },
   "message_boxes": {
    "class": "CINFWindow",
-   "exe_offset": 17843872,
-   "exe_offset_hex": "0x11046a0",
-   "address": 5386552992,
+   "exe_offset": 18454000,
+   "exe_offset_hex": "0x11995f0",
+   "address": 5387163120,
    "note": "what shows the questions of the game"
   },
   "item_prices": {
    "class": "std::vector of goods_record, not an object",
-   "exe_offset": 17683568,
-   "exe_offset_hex": "0x10dd470",
-   "address": 5386392688,
-   "note": "the prices of everything that is paid with items; 232 on 2026-12-31"
+   "exe_offset": 18292912,
+   "exe_offset_hex": "0x11720b0",
+   "address": 5387002032,
+   "note": "the prices of everything that is paid with items; 193 on 2027-01-02"
+  },
+  "warp_areas": {
+   "class": "std::vector of warp_area, not an object",
+   "exe_offset": 21486360,
+   "exe_offset_hex": "0x147db18",
+   "address": 5390195480,
+   "note": "what can be clicked in the warp shop now; kept after it is closed"
+  },
+  "warp_armed": {
+   "class": "i32, not an object",
+   "exe_offset": 18847320,
+   "exe_offset_hex": "0x11f9658",
+   "address": 5387556440,
+   "note": "number of the map whose first click was made in the warp shop; stays after the few seconds in which the second click counts"
+  },
+  "mouse": {
+   "class": "i32[2], not an object",
+   "exe_offset": 21486352,
+   "exe_offset_hex": "0x147db10",
+   "address": 5390195472,
+   "note": "x, y of the cursor in pixels of the game window"
+  },
+  "warp_lines": {
+   "class": "std::vector of warp_line, not an object",
+   "exe_offset": 21486432,
+   "exe_offset_hex": "0x147db60",
+   "address": 5390195552,
+   "note": "the maps in the order of the warp shop window"
   }
  },
  "fields": {
@@ -361,6 +389,10 @@
     "offset": 2600,
     "type": "pointer CINFImageBtn",
     "note": "the Cửa Hàng button, bottom right"
+   },
+   "bag_frame": {
+    "offset": 408,
+    "type": "pointer CINFInvenExtend"
    }
   },
   "CINFCharacterInfoExtend": {
@@ -401,7 +433,8 @@
   "building_record": {
    "number": {
     "offset": 0,
-    "type": "u32"
+    "type": "u32",
+    "note": "9007 and 9107 are the warehouses of BCU and ANI"
    },
    "name": {
     "offset": 4,
@@ -425,11 +458,12 @@
   },
   "CINFCityWarp": {
    "scroll_bar": {
-    "offset": 184,
-    "type": "pointer CINFScrollBar"
+    "offset": 200,
+    "type": "pointer CINFScrollBar",
+    "note": "not used for the lists any more since the update of 2027-01-01"
    },
    "maps": {
-    "offset": 432,
+    "offset": 448,
     "type": "std::vector of pointers to warp entries"
    }
   },
@@ -725,14 +759,14 @@
    "message_boxes": {
     "offset": 232,
     "type": "std::vector of pointers CINFMessageBox",
-    "note": "the open ones"
+    "note": "the open ones, the one on top last. Seen with real questions on 2027-01-01"
    }
   },
   "CINFMessageBox": {
    "kind": {
     "offset": 64,
     "type": "i32",
-    "note": "119 = buy from CINFCityInfinityShop"
+    "note": "45 = how much SPI to put into the warehouse, 61 = countdown to the end of the game, 119 = buy from CINFCityInfinityShop"
    },
    "place": {
     "offset": 68,
@@ -742,7 +776,17 @@
    "text": {
     "offset": 112,
     "type": "text",
-    "note": "cp1258"
+    "note": "UTF-8"
+   },
+   "most": {
+    "offset": 648,
+    "type": "i32",
+    "note": "most that can be typed, for a question with an amount"
+   },
+   "text_field": {
+    "offset": 1784,
+    "type": "pointer CINFTextBox",
+    "note": "for a question with a field to type into. Esc leaves the field first, a second Esc closes the question"
    }
   },
   "CAtumDatabase": {
@@ -851,6 +895,97 @@
    "text": {
     "offset": 784,
     "type": "std::string"
+   }
+  },
+  "CINFInvenExtend": {
+   "spi": {
+    "offset": 168,
+    "type": "i32",
+    "note": "the money in the bag, at most 2000000000"
+   },
+   "spi_unique_id": {
+    "offset": 176,
+    "type": "u64"
+   }
+  },
+  "CINFCityStore": {
+   "items": {
+    "offset": 96,
+    "type": "std::vector",
+    "note": "of the open tab"
+   },
+   "spi": {
+    "offset": 128,
+    "type": "i32",
+    "note": "money in the open tab, at most 2000000000"
+   },
+   "spi_unique_id": {
+    "offset": 136,
+    "type": "u64"
+   },
+   "picture": {
+    "offset": 144,
+    "type": "pointer CINFImageEx"
+   },
+   "list_complete": {
+    "offset": 264,
+    "type": "i32"
+   },
+   "scroll_bar": {
+    "offset": 920,
+    "type": "pointer"
+   },
+   "open_tab": {
+    "offset": 932,
+    "type": "i32",
+    "note": "0 to 3, one for each character of the account. Middle of tab i: 63 + 87.25 i, 27 from the corner of the picture"
+   }
+  },
+  "CINFImageEx": {
+   "place": {
+    "offset": 88,
+    "type": "f32[2]",
+    "note": "where it was drawn last, in pixels of the game window"
+   }
+  },
+  "warp_area": {
+   "size": 24,
+   "rectangle": {
+    "offset": 0,
+    "type": "i32[4]",
+    "note": "left, top, right, bottom in pixels of the game window; the shop is wider than a window of 1024 x 687, so some are partly outside"
+   },
+   "kind": {
+    "offset": 16,
+    "type": "i32",
+    "note": "0 = map in the lists, 1 = its star, 2 = favourite, 3 = closes the shop"
+   },
+   "map_index": {
+    "offset": 20,
+    "type": "i32",
+    "note": "in slots.warp_lines, or -1"
+   }
+  },
+  "warp_line": {
+   "size": 28,
+   "index": {
+    "offset": 0,
+    "type": "i32",
+    "note": "in CINFCityWarp.maps"
+   },
+   "map_number": {
+    "offset": 12,
+    "type": "i32"
+   },
+   "column": {
+    "offset": 16,
+    "type": "i32",
+    "note": "0 = own nation, 1 = neutral, 2 = base"
+   },
+   "levels": {
+    "offset": 20,
+    "type": "i32[2]",
+    "note": "lowest and highest level of its mobs, or 0"
    }
   }
  }

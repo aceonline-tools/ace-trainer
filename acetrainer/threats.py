@@ -14,7 +14,7 @@ from typing import NamedTuple, Optional
 from acetrainer.game import POS as BODY_POS, GameError, _is_address, _pointer, is_a, slot
 from acetrainer.pilot import dot, off_by, unit
 
-SCENE_NAME, SCENE_SLOT = b".?AVCSceneData@@\0", 0x11045E8
+SCENE_NAME, SCENE_SLOT = b".?AVCSceneData@@\0", 0x1199538
 LIST_NAME = b".?AVCWeapon@@\0"
 MISSILES = (b".?AVCWeaponMissileData@@\0", b".?AVCWeaponRocketData@@\0")
 ATTACKERS = (b".?AVCMonsterData@@\0", b".?AVCEnemyData@@\0")

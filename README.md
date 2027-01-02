@@ -28,6 +28,9 @@ Start flies to the end of the chosen route, or stays there if you are within 500
   tries). If the bag, the settings, the friends, the character or the missions are open in the game, it closes them with Esc
   before it clicks, and clicks nothing in them. With no cards left it buys one if that is ticked, else it stops and beeps. "Access cards" on the Train tab turns
   this off.
+- When the game asks something in the middle of its window, such as the summons to a war, it closes that with Esc, as the gear
+  cannot fire meanwhile. It never accepts anything. It leaves the countdown alone that comes when you quit the game.
+- When the bag is nearly full of SPI, it can take it to the warehouse (off at first, see below).
 - When the ship cannot be read for a moment on the way (up to a minute), it flies on afterwards.
 
 Moving the spot (Setup tab, "Route to your spot"): the old route is always kept, and the new one is chosen.
@@ -102,9 +105,10 @@ round place to the warp shop, along a circle that leaves out the things in its m
 If the character gets stuck, the app stops and beeps: walk a little by hand, then press Home.
 
 At the warp shop it points at a part of the shop, checks in the game's memory that the cursor is really on it, clicks, and
-waits until the shop is open. It finds the training map in the list by its number, scrolls to it if needed, clicks it once,
-and double-clicks only when the game shows it as chosen. So its place in the list and the size of the window do not matter.
-If the list does not have the map, it stops. If the city's windows and shops cannot be read for 10 seconds (after a game
+waits until the shop is open. The game itself keeps a table of what can be clicked in that window and which map it belongs to
+(the window of the update of 2027-01-01), so the app finds the training map by its number and clicks the end of its row,
+never the star beside the name. Dear maps ask "Bấm lần nữa" (click again), so it clicks a second time after 0.7 seconds
+unless the window is gone by then. If the shop does not have the map, it stops. If the city's windows and shops cannot be read for 10 seconds (after a game
 update), it stops and clicks nothing.
 
 Access cards: it reads the bag from the game's memory, so a card can be in any cell, and the Train tab shows how many
@@ -120,6 +124,15 @@ exactly one card for at most 2 SP Points, never DP or anything else. Once the ga
 second time: if no card comes, it stops and beeps. With fewer than 2 SP Points it stops as well. Tried live up to the last
 click, which confirms the purchase; only with the game window at 1008 x 729.
 
+"Take it to the warehouse when nearly full" is off at first. Bag and warehouse hold 2,000,000,000 SPI each, and each
+character of the account has its own warehouse. At 1,900,000,000 in the bag the app stops firing, uses a portal item, walks
+to the warehouse, fills the warehouses one after the other, and goes back to farming with the access card in use or the next
+one. 50,000,000 stay in the bag; each deposit costs 30 SPI. It types the amount and presses Enter only when the game's memory
+shows that very amount in that very question. If the SPI does not move then, it does not try again on that trip. Whatever
+goes wrong there, it goes back to farming, beeps, and tries again after an hour. Once all warehouses are full it beeps and
+farms on for the items. It needs a portal item in the bag and "Access cards" ticked. If the time of the card runs out with the
+bag that full, it uses that trip.
+
 In the city it uses the game's own camera controls: the wheel to move the camera back after arriving, and the right
 mouse button to look down from above while walking, so that less hides the ground, and to turn the camera towards the way
 when the character stands still.
@@ -133,7 +146,8 @@ to the game.
 Routes and settings are in `%APPDATA%\AceTrainer`. "Copy report" copies what happened, without your ID.
 
 Tests: `python -m unittest tests.test_route tests.test_flight tests.test_game tests.test_worker tests.test_return
-tests.test_city tests.test_farm tests.test_shop tests.test_bag tests.test_threats tests.test_window tests.test_zoom`
+tests.test_city tests.test_farm tests.test_shop tests.test_bag tests.test_threats tests.test_window tests.test_zoom
+tests.test_prey tests.test_questions tests.test_store`
 
 All measured addresses and offsets of the client: `data/skyclient_dx11_addresses.json`. The app does not use this file. If an
 update of the game moves the addresses in the exe, the app finds them again by the class names. If it changes the inside of an

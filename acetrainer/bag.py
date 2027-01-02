@@ -18,12 +18,14 @@ from acetrainer.game import GameError, _is_address, _pointer, find_objects, is_a
 
 STORE, ITEM, WINDOW = b".?AVCStoreData@@\0", b".?AVCItemInfo@@\0", b".?AVCINFInvenItem@@\0"
 MAIN, FRAME, BAR = b".?AVCINFGameMain@@\0", b".?AVCINFInvenExtend@@\0", b".?AVCINFArenaScrollBar@@\0"
-MAIN_SLOT = 0x11046E8                   # in the exe: pointer to the game's window manager
+MAIN_SLOT = 0x1199638                   # in the exe: pointer to the game's window manager
 SHIP_STORE = 2824                       # in the ship: pointer to the store
 MAPS = 56, 72                           # in the store: std::map, both of all items
 UID, NUM, INFO, WEAR, COUNT, CELL, ITEM_SIZE = 16, 24, 32, 57, 64, 72, 80      # in an item
 INFO_PLACE = 108                        # in what INFO points to: u8, the place it is worn at; 99: none
 WEAPON_PLACES = 2, 4                    # such places: of what the left and the right button fire
+MAIN_FRAME, SPI = 408, 168               # pointer from the game's window manager to the frame of the bag; in that: i32, the SPI
+PORTAL = 7009210                        # item number of `Cổng Dịch Chuyển về Thành Phố`
 SHOWN, CORNER = 88, 92                  # in the bag window
 BAR_CORNER, ROWS, STEP = 104, 128, 140  # in its scroll bar: place on the screen, rows in view, rows scrolled
 
@@ -156,6 +158,14 @@ class Bag:
             self._kinds[number] = clean(max(re.split(rb"[\x00-\x1f]+", blob), key=len)), blob[INFO_PLACE]
         return self._kinds.get(number, ("", 99))
 
+    def spi(self):
+        """The money in the bag."""
+        main = _pointer(self.mem, slot(self.mem, MAIN_SLOT, MAIN))
+        frame = _pointer(self.mem, main + MAIN_FRAME) if self._is(main, MAIN) else 0
+        if not self._is(frame, FRAME):
+            raise GameError("The SPI is not at its known place.")
+        return struct.unpack("<i", self.mem.read(frame + SPI, 4))[0]
+
     # the window
     def window(self):
         """The bag Window, or None while it is being looked for. Raises GameError if it is not as expected."""
@@ -217,6 +227,8 @@ class _Use:
     step() gives None while busy, then "used", "worn" (it is already), "none" (not in the bag) or "failed".
     Raises GameError if the bag cannot be read.
     """
+
+    SURE = 4                                # seconds to see whether the double click worked
 
     def _worn(self, items):
         """True if there is nothing to do."""
@@ -307,7 +319,7 @@ class _Use:
         spot, size = window.spot(cell), pad.size()
         if size:
             pad.click(spot[0] / size[0], spot[1] / size[1])
-        self.sure = now + 4
+        self.sure = now + self.SURE
         self._wait(now, 0.3, self._check)
 
     def _check(self, pad, now):
@@ -370,3 +382,25 @@ class Wear(_Use):
         """By what is worn only, as the pet may use something from the bag at any time."""
         worn, item = {i.uid: i.worn for i in items}, next(i for i in items if i.uid == self.uid)
         return next((i for i in before if i.place != item.place and worn.get(i.uid, i.worn) != i.worn), None)
+
+
+class UsePortal(_Use):
+    """The portal item that leads to the city. "used" once there is one less. The map changes a little later."""
+    SURE = 8
+
+    def __init__(self, *more):
+        super().__init__(*more)
+        self.had = None
+
+    def _count(self, items):
+        return count_of(items, PORTAL)
+
+    def _worn(self, items):
+        self.had = self._count(items) if self.had is None else self.had
+        return self._count(items) < self.had
+
+    def _wanted(self, items):
+        return sorted((i for i in items if i.number == PORTAL and not i.worn and i.cell >= FIRST), key=lambda i: i.cell)
+
+    def _missed(self, before, items):
+        """Not known, as the pet may use something from the bag at any time."""

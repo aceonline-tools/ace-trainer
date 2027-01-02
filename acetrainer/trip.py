@@ -1,11 +1,13 @@
 """Going back in from the city: supply panel, access card, walk, warp shop."""
 from __future__ import annotations
 
-from acetrainer.bag import UseCard, count_of
+from acetrainer.bag import UseCard, UsePortal, count_of
+from acetrainer.farm import SiegeOff
 from acetrainer.flight import Stopped
 from acetrainer.game import GameError
 from acetrainer.lookout import Lookout
 from acetrainer.shop import POINTS, PRICE, Buy, Warp
+from acetrainer.store import LEAST, STORES, Deposit, Enter, Vault
 from acetrainer.streets import CITIES, Streets, flat
 from acetrainer.walker import Blocked, Walker
 
@@ -13,6 +15,9 @@ COUNTDOWN = 10.0        # seconds to cancel, and for the city to load
 LOADING = 20.0          # seconds for the map to change after the last click
 REPEAT = 5.0            # but after these, the NPC and the map are clicked again from the same place
 REPEATS = 2             # times, before it walks away and comes back
+PORTING = 40.0          # seconds from the use of the portal item to the city
+STORING = 240.0         # seconds for the way to the warehouse, and again for what is done there
+VISITS = 3              # times it comes to the warehouse
 MISSING = 60.0          # seconds the game may be unreadable meanwhile
 BLIND = 15.0            # seconds the camera may be unreadable
 UNREAD = 10.0           # seconds the shops and windows of the city may be unreadable
@@ -31,13 +36,53 @@ CODES = {"I": 0x17, "Enter": 0x1C, "Esc": 0x01}
 BY_HAND = "Walk a little by hand, then press Home."
 
 
-class CityTrip:
-    """From the arrival in the city to the training map."""
+class Portal:
+    """From the ground of the training map to the city, with the portal item."""
 
-    def __init__(self, city, roads, target, bag, make_shops, now, note=lambda text: None, buy=False):
+    def __init__(self, bag, now, note):
+        self.bag, self.note, self.off, self.using, self.until = bag, note, SiegeOff(now), None, None
+        self.seen_at = now
+
+    def missing(self, now):
+        if now - self.seen_at > MISSING:
+            raise Stopped("The game could not be read any more after the portal.")
+
+    def step(self, gear, pad, now):
+        """What to show. The map changes once it worked. Raises Stopped."""
+        self.seen_at = now
+        if self.until is not None:
+            if now > self.until:
+                raise Stopped("The portal item did not lead to the city.")
+            return "Waiting for the city."
+        if not pad.in_front():
+            self.using = None
+            return "Click into the game."
+        if gear is None or not self.off.step(gear, pad, now):
+            return "Leaving for the city."
+        self.using = self.using or UsePortal(self.bag, now, self.note)
+        try:
+            result = self.using.step(pad, now)
+        except GameError as e:
+            if not pad.in_front():
+                return "Click into the game."
+            raise Stopped(str(e))
+        if result == "used":
+            self.until = now + PORTING
+        elif result:
+            raise Stopped("There is no portal item in the bag." if result == "none" else "The portal item could not be used.")
+        return "Using a portal to the city."
+
+
+class CityTrip:
+    """From the arrival in the city to the training map, perhaps by way of the warehouse."""
+
+    def __init__(self, city, roads, target, bag, make_shops, now, note=lambda text: None, buy=False, store=None,
+                 make_vault=Vault):
         """roads: the known ways of this city. bag: a Bag, or None if it cannot be read. make_shops() -> Shops.
-        buy: buy an access card when there is none in the bag.
+        buy: buy an access card when there is none in the bag. store: the ways to the warehouse, to put SPI there first.
+        make_vault(shops, bag) -> what reads the warehouse. Afterwards stored is "done", "full" or "failed".
         """
+        self.store, self.make_vault, self.storing, self.stored, self.visits = store, make_vault, False, "", 0
         self.buy, self.buying, self.bought = buy, None, False
         self.city, self.target, self.bag, self.note = city, target, bag, note
         self.make_shops, self.shops, self.warp, self.unread_at = make_shops, None, None, None
@@ -79,14 +124,22 @@ class CityTrip:
             raise Stopped("The game's camera cannot be read, so it cannot walk.")
         else:
             return "Waiting for the camera."
+        if self.storing and now > self.store_until:
+            return self._leave_store(now, "failed", "it takes too long")
         try:
             text, self.unread_at = self.doing(state, view, pad, now), None
             return text
+        except Stopped as e:
+            if not self.storing:
+                raise
+            return self._leave_store(now, "failed", str(e))     # the way back to the training map does not depend on it
         except GameError as e:
             if not pad.in_front():              # the window went away just now
                 self.unread_at = None
                 return "Click into the game."
             self.unread_at = now if self.unread_at is None else self.unread_at
+            if now - self.unread_at > UNREAD and self.storing:
+                return self._leave_store(now, "failed", str(e))
             if now - self.unread_at > UNREAD:
                 raise Stopped(f"The city cannot be read, so nothing is clicked there. {e}")
             return "Waiting for the city."
@@ -112,8 +165,57 @@ class CityTrip:
 
     def _supplied(self, state, view, pad, now):
         if now >= self.go and not self._covered(pad, now):
-            self._use_card(now)
+            self._go_to_store(state, now) if self.store else self._use_card(now)
         return "Supply panel."
+
+    def _go_to_store(self, state, now):
+        self.storing, self.home, self.streets = True, self.streets, Streets(self.store)
+        self.store_until = now + STORING
+        self._walk_to_npc(state, now)
+
+    def _enter(self, state, view, pad, now):
+        result = self.entering.step(state, view, pad, now)
+        if result == "open":
+            self.store_until = now + STORING            # the deposit ends by itself, and is not to be cut off
+            self.deposit, self.doing = Deposit(self.make_vault(self.shops, self.bag), now, self.note), self._deposit
+        elif result:
+            self.visits += 1
+            self.note(f"visit {self.visits}: no clerk of the warehouse can be clicked from here")
+            if self.visits >= VISITS:
+                return self._leave_store(now, "failed", "the warehouse was not reached")
+            self._come_again(now)               # the players in front of it will have moved
+        return "Opening the warehouse."
+
+    def _deposit(self, state, view, pad, now):
+        try:
+            result = self.deposit.step(pad, now)
+        except GameError as e:
+            if not pad.in_front():
+                raise
+            return self._leave_store(now, "failed", str(e))
+        if result:
+            full = result == "done" and self.deposit.room < LEAST
+            return self._leave_store(now, "full" if full else result, f"{self.deposit.moved:,} SPI put into the warehouses")
+        return "Putting SPI into the warehouses."
+
+    def _leave_store(self, now, result, why):
+        self.note(f"warehouse: {why}")
+        self.storing, self.stored, self.streets, self.legs, self.avoid = False, result, self.home, [], []
+        self.lookout.walk()
+        self.go, self.doing = now, self._left
+        return "Leaving the warehouse."
+
+    def _left(self, state, view, pad, now):
+        """Close what is open, then go on as after any arrival."""
+        opened = self.shops.open()
+        if opened and now >= self.clear_at:
+            if self.covers >= ESCAPES:
+                raise Stopped("The warehouse does not close. Close it, then start again.")
+            self.covers, self.clear_at = self.covers + 1, now + CLOSING
+            pad.tap(CODES["Esc"])
+        elif not opened and not self._covered(pad, now):
+            self._use_card(now)
+        return "Leaving the warehouse."
 
     def _covered(self, pad, now):
         """A window of the game would take the clicks, and some have buttons that cost something: closes it.
@@ -184,7 +286,7 @@ class CityTrip:
 
     def _come_again(self, now):
         """Go back a little and return to the NPC. If that works, no window is open."""
-        last = self.streets.points[-1 - min(BACK, self.streets.goal):]
+        last = self.streets.points[max(self.streets.start, self.streets.goal - BACK):]     # all on one road
         self.legs = [last]
         self.walker, self.doing = Walker(last[::-1], now, self.trace, lookout=self.lookout, patience=FEW), self._walk
 
@@ -229,8 +331,9 @@ class CityTrip:
         opened = self.shops.open()
         if not opened or self.closed >= ESCAPES:
             return False
-        if opened[1] and not self.legs and flat(state.pos, self.streets.points[self.streets.goal]) <= NEAR_NPC:
-            self.note("the warp shop is open already")
+        right = opened[0] in STORES if self.storing else opened[1]
+        if right and not self.legs and flat(state.pos, self.streets.points[self.streets.goal]) <= NEAR_NPC:
+            self.note("it is open already")
             self._use(now)
         else:
             self.closed += 1
@@ -240,8 +343,9 @@ class CityTrip:
         return True
 
     def _walk(self, state, view, pad, now):
+        to = "warehouse" if self.storing else "warp shop"
         if self._shop_open(state, pad, now):
-            return "Walking to the warp shop."
+            return f"Walking to the {to}."
         if self._covered(pad, now):
             return "Closing a window of the game."
         w = self.walker
@@ -262,7 +366,7 @@ class CityTrip:
                 if self.legs:
                     self.walker = Walker(self.legs.pop(0), now, self.trace, -1, self.lookout, CLOSE)
                 else:
-                    self.note(f"at the warp shop after {w.clicks} clicks, {[round(v) for v in state.pos]}"
+                    self.note(f"at the {to} after {w.clicks} clicks, {[round(v) for v in state.pos]}"
                               + (", its window may be open already" if w.short else ""))
                     self._use(now)
         except Blocked:
@@ -270,9 +374,12 @@ class CityTrip:
                 raise Stopped("The game has lost the character's direction, so it is invisible and cannot walk. "
                               "Leave the city or log in again.")
             self._blocked(state, pad, now)
-        return f"Walking to the warp shop, {w.left[w.at]:.0f} m left."
+        return f"Walking to the {to}, {w.left[w.at]:.0f} m left."
 
     def _use(self, now):
+        if self.storing:
+            self.entering, self.doing = Enter(self.shops, STORES, self.lookout, now, self.note), self._enter
+            return
         self.walked = True
         self._open_map(now) if self.card_used else self._use_card(now)
 

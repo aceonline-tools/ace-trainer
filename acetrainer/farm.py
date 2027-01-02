@@ -52,7 +52,7 @@ SIEGES = 3                              # tries, if it was never seen on. An odd
 AGAIN = 5.0                             # seconds between presses of another skill that should be on
 LOW = 100, 0.15                         # shots, and share of the most seen, at which an ammo box is used
 QUIET = 0.5                             # seconds after a key before the next one; the gear is read again meanwhile
-AGAIN = 1.0                             # seconds until the mobs are looked at again after they could not be read
+UNSEEN = 1.0                            # seconds until the mobs are looked at again after they could not be read
 UNREAD = 15.0                           # seconds without the gear being read
 REST, REST_SHARE = 1.5, 0.3             # let go with this many seconds, or this share, of fire left: a weapon must never
 #                                         overheat, even if this program is held up for a moment while the button is down.
@@ -460,6 +460,13 @@ class Farm:
             self._one_key(gear, boxes, pad, now)
         return self._say(gear, boxes, now)
 
+    def hold_fire(self, pad):
+        """Instead of step(), while something is in the way."""
+        self.firing = set()
+        self.hunt.pause()
+        pad.button("left", False)
+        pad.button("right", False)
+
     def pull(self, timer, pad, now):
         """Between two steps, every few ms: the button down only when a shot may come. timer: GearReader.timer"""
         if self._hunt(pad, now):
@@ -496,7 +503,7 @@ class Farm:
             self.hunting = True
         except GameError:                       # Shift alone has to do for a moment
             self.hunt.pause()
-            self.hunting, self.hunt_at = False, now + AGAIN
+            self.hunting, self.hunt_at = False, now + UNSEEN
             pad.release()
             return False
         if turning:

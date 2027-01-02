@@ -10,7 +10,7 @@ from acetrainer.route import Route, distance_to_segment
 from acetrainer.shop import CONFIRM, POINTS
 from acetrainer.streets import WAYS, Road, Streets, flat
 from acetrainer.trip import CODES
-from tests.fake_city import CARD_AT, CARD_OFFER, CITY, END, FLOORS, TRAINING, FakeCity, floor
+from tests.fake_city import BAG_AT, CARD_AT, CARD_OFFER, CITY, END, FLOORS, TRAINING, FakeCity, floor
 from tests.test_worker import Rig
 
 WAY = [(909, 5236), (921, 5290), (928, 5350), (935, 5420), (975, 5520), (1075, 5530), (1175, 5545), (1212, 5575),
@@ -19,6 +19,23 @@ OLD = tuple((x, floor(x, z), z) for a, b in zip([(851, 5249), *WAY], WAY) for i 
             for x, z in [(a[0] + (b[0] - a[0]) * i / 20, a[1] + (b[1] - a[1]) * i / 20)]) + (END,)
 SPOT = (4000.0, 900.0, 7000.0)
 ROUTE = Route("training", TRAINING, [(800, 1000, 9440), (1500, 1000, 8600), (2500, 950, 7800), SPOT])
+
+
+class VaultOf:
+    """Stands for acetrainer.store.Vault."""
+
+    def __init__(self, city):
+        self.city = self.shops = city
+        self.store, self.asked = city.store, city.asked
+
+    def spi(self):
+        return self.city.spi
+
+    def other(self):
+        return self.city.question
+
+    def corner(self):
+        return BAG_AT if self.city.window == "store" else None
 
 
 class CityRig(Rig):
@@ -32,6 +49,7 @@ class CityRig(Rig):
         w._make_camera = lambda mem: self
         w._make_bag, w._make_shops = lambda mem, ship: self, self._shops
         w.ways = {CITY: (Road(OLD),)}
+        w._make_vault = lambda shops, bag: VaultOf(self.game)
         w.choose(ROUTE, [ROUTE])
         self.run(0.2)
 
@@ -55,6 +73,9 @@ class CityRig(Rig):
 
     def window(self):
         return self.game.read_window()
+
+    def spi(self):
+        return self.game.spi
 
     def _shops(self, mem):
         return self.game
@@ -91,7 +112,7 @@ class CityTest(unittest.TestCase):
         self.goes_back(self.push(rig))
         windows = [w for _, w, *_ in rig.game.log]
         self.assertEqual(windows[:3], ["bag", "bag", None])     # and the supply panel is not clicked, but Enter is pressed
-        self.assertEqual((windows[-3:], windows.count("bag")), (["npc"] * 3, 2))
+        self.assertEqual((windows[-2:], windows.count("bag")), (["npc"] * 2, 2))
 
     def test_the_bag_does_not_open_at_first(self):
         for deaf in (1, 9):                                     # 9: not before the walk at all, then it works at the NPC
@@ -515,13 +536,13 @@ class WarpShopTest(unittest.TestCase):
                 self.goes(rig)
 
     def test_the_map_is_anywhere_in_the_list(self):
-        for at in (0, 7, 8, 20, 27):
-            for first in (0, 12, 20):
-                with self.subTest((at, first)):
+        for at in (0, 1, 15, 16, 27):
+            for fee in (1, 100000):             # the game asks for a second click only if it is dear
+                with self.subTest((at, fee)):
                     rig = self.rig()
                     maps = [m for m in rig.game.maps_there if m[0] != TRAINING]
-                    maps.insert(at, (TRAINING, "Another name", 1))
-                    rig.game.maps_there, rig.game.first = maps, first
+                    maps.insert(at, (TRAINING, "Another name", fee))
+                    rig.game.maps_there = maps
                     log = self.goes(rig)
                     self.assertFalse([t for t in log if "miss" in t or "again" in t])
 
@@ -531,25 +552,33 @@ class WarpShopTest(unittest.TestCase):
         self.stops(rig, f"does not go to map {TRAINING}")
 
     def test_the_list_does_not_take_a_click(self):
-        """The double click comes only once the entry is shown as chosen."""
-        rig = self.rig()
-        rig.game.asleep = 2
-        self.goes(rig)
+        for lost in (1, 2, 3):
+            with self.subTest(lost):
+                rig = self.rig()
+                rig.game.asleep = lost
+                self.goes(rig)
         rig = self.rig()
         rig.game.asleep = 10 ** 6
-        self.stops(rig, "could not be used in 6 tries", 300)
+        self.stops(rig, "Could not enter the training map in 3 tries", 300)
 
-    def test_the_list_changes_before_the_double_click(self):
+    def test_the_list_changes_between_the_clicks(self):
         rig = self.rig()
         real, done = rig.game.click, []
 
         def click(x, y, *more):
             real(x, y, *more)
-            if rig.game.window == "npc" and rig.game.chosen == 1 and not done:
+            if rig.game.window == "npc" and rig.game.armed and not done:
                 done.append(rig.game.maps_there.insert(0, (5, "New", 1)))
         rig.game.click = click
         self.goes(rig)
         self.assertEqual(len(done), 1)
+
+    def test_the_map_is_out_of_view(self):
+        """In a window that is too low for the whole list."""
+        rig = self.rig()
+        rig.game.maps_there = [m for m in rig.game.maps_there if m[0] != TRAINING][:15] + [(TRAINING, "Auto", 1)]
+        rig.game.window_size = (1008, 600)
+        self.stops(rig, "Make the game window larger")
 
     def test_another_shop_beside_the_npc(self):
         """Nearer to the end of the way, so it is tried first, and closed again."""
@@ -874,6 +903,111 @@ class RebuiltCityTest(unittest.TestCase):
         rig.game.push_to_city()
         s = rig.run(200, until=lambda s: s.mode == "idle" and not s.watching)
         self.assertIn("cannot be read, so nothing is clicked", s.text)
+
+
+class WarehouseTest(unittest.TestCase):
+    """SPI goes to the warehouse on the way through the city."""
+    FULL = 1_950_000_000
+
+    def rig(self, city=1051, spi=FULL, stores=(0, 0, 0, 0), store=True, **about):
+        rig = CityRig(cards=5)
+        rig.worker.ways = WAYS
+        rig.game.rebuilt(city)
+        rig.game.spi, rig.game.stores = spi, list(stores)
+        for name, value in about.items():
+            setattr(rig.game, name, value)
+        rig.worker.plan(9, True, False, store)
+        self.assertEqual(rig.press("start").mode, "flying", rig.worker.status)
+        rig.run(3)
+        return rig
+
+    def notes(self, rig):
+        return [what for _, what in rig.worker.log]
+
+    def back(self, rig):
+        """Into the city and out again."""
+        rig.game.push_to_city()
+        s = rig.run(400, until=lambda s: rig.game.map == TRAINING)
+        self.assertEqual(rig.game.map, TRAINING, (s.text, self.notes(rig)[-10:], rig.game.pos, rig.game.window))
+        self.assertEqual(rig.run(2).mode, "flying")
+        rig.run(3)
+        self.assertEqual(rig.game.menus, 0)
+        return rig
+
+    def test_puts_it_in_and_goes_back(self):
+        for city in (1051, 1052):
+            for leaves_bag in (False, True):
+                with self.subTest(city, leaves_bag=leaves_bag):
+                    rig = self.back(self.rig(city, leaves_bag=leaves_bag))
+                    self.assertEqual((rig.game.stores, rig.game.spi), ([1_899_999_970, 0, 0, 0], 50_000_000), self.notes(rig))
+                    self.assertEqual((rig.game.cards, rig.worker.status.spi), (4, 50_000_000))
+                    self.back(rig)                              # nothing to put in now
+                    self.assertEqual(sum(rig.game.stores), 1_899_999_970)
+
+    def test_from_all_places_of_arrival(self):
+        rig = self.rig()
+        for i in range(3):
+            rig.game.spi, rig.game.stores = self.FULL, [0] * 4
+            rig.run(3)
+            self.back(rig)
+            self.assertEqual(rig.game.spi, 50_000_000, (i, self.notes(rig)[-10:]))
+
+    def test_fills_one_after_the_other(self):
+        rig = self.back(self.rig(stores=(1_901_000_000, 0, 0, 999_999_970)))
+        self.assertEqual(rig.game.stores, [2_000_000_000, 1_800_999_940, 0, 999_999_970])
+        rig = self.back(self.rig(stores=(2_000_000_000, 1_900_000_000, 1_999_500_000, 999_999_970)))
+        self.assertEqual(rig.game.stores, [2_000_000_000, 2_000_000_000, 1_999_500_000, 2_000_000_000])
+        self.assertTrue(any("all warehouses are full" in n for n in self.notes(rig)), self.notes(rig))
+        self.assertTrue(rig.worker._stores_full)
+        rig.game.spi, walks = self.FULL, len([n for n in self.notes(rig) if "at the warehouse" in n])
+        rig.run(3)
+        self.back(rig)                                          # does not try again
+        self.assertEqual(len([n for n in self.notes(rig) if "at the warehouse" in n]), walks)
+
+    def test_only_when_ticked_and_nearly_full(self):
+        for about in ({"store": False}, {"spi": 1_800_000_000}):
+            rig = self.back(self.rig(**about))
+            self.assertEqual(rig.game.stores, [0] * 4)
+            self.assertFalse([n for n in self.notes(rig) if "warehouse" in n])
+
+    def test_a_tab_that_does_not_open_is_left_out(self):
+        rig = self.back(self.rig(stores=(2_000_000_000, 0, 0, 0), locked_tabs=(1,)))
+        self.assertEqual(rig.game.stores, [2_000_000_000, 0, 1_899_999_970, 0])
+
+    def test_the_game_does_not_move_it(self):
+        rig = self.back(self.rig(broken=1))
+        self.assertEqual((rig.game.stores, rig.game.spi), ([0] * 4, self.FULL))        # not told twice
+        self.assertFalse(rig.worker._stores_full)
+        self.assertGreater(rig.game.beeps, 1)
+        self.back(rig)                                          # within the hour it is left alone
+        self.assertEqual(rig.game.stores, [0] * 4)
+        rig.game.t += 3600
+        self.back(rig)
+        self.assertEqual(rig.game.stores[0], 1_899_999_970)
+
+    def test_crowd_in_front(self):
+        """Players hide the clerks from most sides, and from above there is a roof."""
+        rig = self.rig(blocks=[(1455, 4897, 3, 20), (1462, 4903, 3, 20)])
+        self.back(rig)
+        self.assertEqual(rig.game.spi, 50_000_000, self.notes(rig)[-12:])
+
+    def test_a_player_stands_where_the_camera_is_dragged(self):
+        rig = self.back(self.rig(crowds=((0.0, 0.0),)))
+        self.assertEqual(rig.game.spi, 50_000_000, self.notes(rig)[-12:])
+
+    def test_clerks_out_of_sight(self):
+        rig = self.rig(clerks=[])
+        self.back(rig)                                          # the way back does not depend on it
+        self.assertEqual(rig.game.spi, self.FULL)
+        self.assertTrue([n for n in self.notes(rig) if "was not taken" in n])
+
+    def test_end_stops_it(self):
+        rig = self.rig()
+        rig.game.push_to_city()
+        rig.run(200, until=lambda s: rig.game.amount is not None)
+        self.assertEqual(rig.press("stop").mode, "idle")
+        rig.run(20)
+        self.assertEqual(rig.game.stores, [0] * 4)
 
 
 if __name__ == "__main__":

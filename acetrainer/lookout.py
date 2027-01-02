@@ -14,7 +14,9 @@ EYES = 9.0              # the camera looks at this height of the character
 FACING = 30.0           # degrees beside the wanted direction that are good enough for walking
 STEEP, PLAIN = 80.0, 35.0       # degrees down for walking: from above, where little hides the ground, or as on arrival
 SLACK = 6.0             # degrees beside these that are good enough
-DRAGS = 6               # for one turn, at most
+DRAGS = 9               # for one turn, at most
+STARTS = (0.0, 0.0), (0.24, -0.3), (-0.4, 0.1), (0.0, -0.4), (0.44, 0.24)      # where a drag begins, as for Pad.cursor: one that
+#                         begins on a player does nothing, so the next place is tried
 FIRST, LONGEST, TALLEST = 40, 240, 150          # pixels: the first drag, which shows how much a pixel turns, and the
 #                                                 longest sideways and up or down
 
@@ -36,8 +38,9 @@ class _Drag:
     """Turning the camera one way by dragging, with a look after each drag at what it did."""
 
     def __init__(self, send, longest):
-        self.send, self.longest = send, longest         # send(pad, pixels)
+        self.send, self.longest = send, longest         # send(pad, pixels, start)
         self.gain, self.before, self.drags, self.first, self.stuck = None, None, 0, 1, False
+        self.start = self.idle = 0                      # which of STARTS; drags in a row that did nothing
 
     def turn(self, off, angle, pad, enough):
         """True when it is near enough, or cannot be turned any further."""
@@ -45,21 +48,23 @@ class _Drag:
         if self.before:
             was, pixels = self.before
             turned, self.before = wrap(angle - was), None
-            if abs(turned) > 1:
+            self.idle = 0 if abs(turned) > 1 else self.idle + 1
+            if not self.idle:
                 self.gain = turned / pixels
-            elif self.gain:
-                ended = abs(self.gain * pixels) > 5     # the game does not let it turn further
-            elif self.first < 0:
-                self.stuck = True
             else:
-                self.first = -1                         # perhaps it is at its end on that side
+                self.start += 1
+                if self.gain:
+                    ended = abs(self.gain * pixels) > 5 and self.idle >= 3      # the game does not let it turn further
+                else:
+                    self.stuck = self.idle > len(STARTS)
+                    self.first = -self.first            # perhaps it is at its end on that side
         if self.stuck or ended or abs(off) <= enough or self.drags >= DRAGS:
-            self.drags = 0
+            self.drags = self.idle = 0
             return True
         pixels = off / self.gain if self.gain else math.copysign(FIRST, off) * self.first
         pixels = round(max(-self.longest, min(self.longest, pixels))) or 1
         self.drags += 1
-        self.send(pad, pixels)
+        self.send(pad, pixels, STARTS[self.start % len(STARTS)])
         self.before = angle, pixels
         return False
 
@@ -68,8 +73,8 @@ class Lookout:
     def __init__(self, note):
         self.note, self.due = note, 0.0
         self.far, self.sign, self.notches, self.idle, self.wide = None, 1, 0, 0, False
-        self.across = _Drag(lambda pad, pixels: pad.drag(pixels), LONGEST)
-        self.upright = _Drag(lambda pad, pixels: pad.drag(0, pixels), TALLEST)
+        self.across = _Drag(lambda pad, pixels, start: pad.drag(pixels, 0, start), LONGEST)
+        self.upright = _Drag(lambda pad, pixels, start: pad.drag(0, pixels, start), TALLEST)
         self.wanted, self.ready = STEEP, False          # ready: it looks down as wanted for walking
 
     def step_back(self, pos, view, pad, now):
@@ -125,6 +130,10 @@ class Lookout:
             self.ready = True
             self.note(f"the camera looks down by {down(view):.0f} degrees")
         return self.ready
+
+    def walk(self):
+        """Something else turned the camera; the next rise() sets it for walking again."""
+        self.wanted, self.ready = STEEP, False
 
     def other(self):
         """Walking did not work with this view, so use the other one: from above, or as on arrival."""

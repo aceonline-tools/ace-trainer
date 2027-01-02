@@ -8,23 +8,25 @@ import signal
 import sys
 from pathlib import Path
 
-from PySide6.QtCore import QSize, Qt, QTimer
+from PySide6.QtCore import QEvent, QSize, Qt, QTimer
 from PySide6.QtGui import QIntValidator
 from PySide6.QtWidgets import (
-    QApplication, QCheckBox, QComboBox, QFileDialog, QFormLayout, QFrame, QHBoxLayout, QInputDialog, QLabel, QLineEdit, QMenu,
-    QMessageBox, QPushButton, QSpinBox, QTabWidget, QVBoxLayout, QWidget,
+    QAbstractSpinBox, QApplication, QCheckBox, QComboBox, QFileDialog, QFormLayout, QFrame, QHBoxLayout, QInputDialog, QLabel,
+    QLineEdit, QMenu, QMessageBox, QPushButton, QScrollArea, QSpinBox, QTabWidget, QVBoxLayout, QWidget,
 )
 
 from acetrainer.farm_fields import FarmFields
 from acetrainer.overlay import PLACES, Labels, Overlay
 from acetrainer.route import RouteError, Store, continues
 from acetrainer.shop import PRICE
+from acetrainer.store import FULL, KEEP
 from acetrainer.streets import CITIES
 from acetrainer.zoom import CHANGED
 
-VERSION = "0.19.0"
+VERSION = "0.21.1"
 ACCENT = "#4f46e5"
 GOOD, WAIT, BAD, QUIET = "#16a34a", "#d97706", "#e11d48", "#808080"      # readable on light and dark
+LEAST = 120             # pixels of a tab that stay in view however low the window is
 LINGER = 100            # refreshes (10 s) a result stays above the game when nothing is going on
 
 STYLE = f"""
@@ -87,7 +89,7 @@ def headline(s):
     if s.mode == "flying":
         return ("At your spot", GOOD) if s.good else ("Flying to your spot", GOOD)
     return {"recording": ("Recording the route", ACCENT),
-            "respawning": ("Respawning", WAIT), "city": ("Going back in from the city", GOOD),
+            "respawning": ("Respawning", WAIT), "leaving": ("Going to the warehouse", GOOD), "city": ("Going back in from the city", GOOD),
             "farming": ("Farming", GOOD), "waiting": ("Click into the game", WAIT)}.get(
                 s.mode, ("Training is on", GOOD) if s.watching or s.going_back else ("Ready", QUIET))
 
@@ -129,6 +131,37 @@ class Page(QWidget):
 
     def hasHeightForWidth(self):
         return False                    # else Windows keeps the window high enough for the tab that is not shown
+
+
+class Scroll(QScrollArea):
+    """A tab that is as high as its Page needs, and scrolls where the screen has less room than that."""
+
+    def __init__(self, page):
+        super().__init__()
+        self.page = page
+        self.setWidgetResizable(True)
+        self.setFrameShape(QFrame.Shape.NoFrame)
+        self.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.setWidget(page)
+        page.setAutoFillBackground(False)
+        self.viewport().setAutoFillBackground(False)
+        for field in page.findChildren(QWidget):
+            if isinstance(field, (QComboBox, QAbstractSpinBox)):
+                field.setFocusPolicy(Qt.FocusPolicy.StrongFocus)        # not by the wheel
+                field.installEventFilter(self)
+
+    def sizeHint(self):
+        return QSize(0, self.page.room)
+
+    def minimumSizeHint(self):
+        return QSize(0, min(self.page.room, LEAST))
+
+    def eventFilter(self, field, event):
+        """The wheel scrolls the tab. It changes a field only after a click into it."""
+        if event.type() == QEvent.Type.Wheel and not field.hasFocus():
+            event.ignore()
+            return True
+        return super().eventFilter(field, event)
 
 
 class Step(QWidget):
@@ -222,8 +255,8 @@ class Window(QWidget):
         self.setMinimumWidth(480)
         self.resize(480, 480)
         self.tabs = QTabWidget()
-        self.tabs.addTab(self._train_tab(), "Train")
-        self.tabs.addTab(self._setup_tab(), "Setup")
+        self.tabs.addTab(Scroll(self._train_tab()), "Train")
+        self.tabs.addTab(Scroll(self._setup_tab()), "Setup")
         self.copy = QPushButton("Copy report")
         self.copy.setToolTip("Copies what happened, to send when something went wrong. No name or ID.")
         box = QVBoxLayout(self)
@@ -237,6 +270,7 @@ class Window(QWidget):
         self.limit.setValue(settings["returns"] if isinstance(settings.get("returns"), int) else 3)
         self.use.setChecked(settings.get("use cards") is not False)
         self.buy.setChecked(settings.get("buy cards") is True)
+        self.bank.setChecked(settings.get("store spi") is True)
         self.place.setCurrentText(settings["overlay"] if settings.get("overlay") in PLACES else "Top centre")
         self.view_changed = settings.get("view changed") is True        # still True: the app was killed meanwhile
         if self.view_changed:
@@ -250,6 +284,7 @@ class Window(QWidget):
         self.limit.valueChanged.connect(self._plan)
         self.use.toggled.connect(self._plan)
         self.buy.toggled.connect(self._plan)
+        self.bank.toggled.connect(self._plan)
         self.place.currentIndexChanged.connect(self._save_settings)
         self.farm.changed.connect(self._plan)
         self.farm.resized.connect(self._fit)
@@ -303,6 +338,9 @@ class Window(QWidget):
         self.use, self.limit, self.place = QCheckBox("Use the next one when the time runs out"), QSpinBox(), QComboBox()
         self.buy, self.use_note = QCheckBox("Buy one when the bag has none"), label()
         self.buy.setToolTip(f"One at a time, for {PRICE} SP Points each. It never pays with DP.")
+        self.bank, self.bank_note = QCheckBox("Take it to the warehouse when nearly full"), label()
+        self.bank.setToolTip(f"At {FULL:,} SPI it uses a portal item to the city, fills the warehouses of all characters one "
+                             f"after the other, and goes back to farming. {KEEP:,} SPI stay in the bag.")
         self.limit.setRange(1, 99)
         self.limit.setSuffix(" deaths in a row")
         self.limit.setToolTip("After 5 minutes of hunting the count starts again.")
@@ -321,6 +359,8 @@ class Window(QWidget):
         form.addRow("Access cards", self.use)
         form.addRow("", self.buy)
         form.addRow("", self.use_note)
+        form.addRow("SPI", self.bank)
+        form.addRow("", self.bank_note)
         form.addRow("Stop after", row(self.limit))
         form.addRow("Status on the game", row(self.place))
         return page
@@ -359,9 +399,10 @@ class Window(QWidget):
         return page
 
     def _fit(self, *_):
-        """Make the window as high as the open tab and step need."""
+        """Make the window as high as the open tab and step need, but not higher than the screen."""
         for n in range(self.tabs.count()):
-            page, here = self.tabs.widget(n), n == self.tabs.currentIndex()
+            tab, here = self.tabs.widget(n), n == self.tabs.currentIndex()
+            page = tab.page
             inside = page.layout()
             inside.invalidate()
             # Without text that wraps, as with all steps closed, Qt has no height for a width and answers -1
@@ -369,17 +410,24 @@ class Window(QWidget):
                     else inside.totalSizeHint().height())
             page.room = need if here else 0
             page.updateGeometry()
+            tab.updateGeometry()
         QTimer.singleShot(0, self, self._shrink)        # once the tabs have noticed
 
     def _shrink(self):
         self.tabs.updateGeometry()              # else the window may go on with their old height
         self.layout().invalidate()
         self.layout().activate()
-        self.resize(self.width(), self.minimumSizeHint().height())
-        room, frame = self.screen().availableGeometry(), self.frameGeometry()
-        below = frame.bottom() + self.minimumSizeHint().height() - self.height() - room.bottom()
+        room, frame = self._room(), self.frameGeometry()
+        border = frame.height() - self.height()                 # the title bar
+        high = max(self.minimumSizeHint().height(), min(self.sizeHint().height(), room.height() - border))
+        self.resize(self.width(), high)
+        below = frame.top() + high + border - 1 - room.bottom()
         if self.isVisible() and below > 0:      # it grew past the taskbar
             self.move(self.x(), max(room.top(), self.y() - below))
+
+    def _room(self):
+        """The part of the screen that the taskbar leaves free."""
+        return self.screen().availableGeometry()
 
     def showEvent(self, event):
         super().showEvent(event)
@@ -406,7 +454,7 @@ class Window(QWidget):
         route = self.routes.currentData()
         settings = {"id": int(self.ident.text() or 0), "route": route.path.name if route else None,
                     "returns": self.limit.value(), "use cards": self.use.isChecked(),
-                    "buy cards": self.buy.isChecked(), "overlay": self.place.currentText(),
+                    "buy cards": self.buy.isChecked(), "store spi": self.bank.isChecked(), "overlay": self.place.currentText(),
                     "view changed": self.view_changed, "farm": self.farm.values()}
         try:
             self.settings_file.parent.mkdir(parents=True, exist_ok=True)
@@ -415,7 +463,7 @@ class Window(QWidget):
             self.message = f"Could not save the settings: {e.strerror}."
 
     def _plan(self, *_):
-        self.worker.plan(self.limit.value(), self.use.isChecked(), self.buy.isChecked())
+        self.worker.plan(self.limit.value(), self.use.isChecked(), self.buy.isChecked(), self.bank.isChecked())
         self.worker.farm(self.farm.plan())
         self._save_settings()
 
@@ -562,6 +610,7 @@ class Window(QWidget):
         self.limit.setEnabled(free)
         self.use.setEnabled(free)
         self.buy.setEnabled(free and self.use.isChecked())
+        self.bank.setEnabled(free and self.use.isChecked())
         self.farm.show_state(s, free)
         count = ("Found in the bag by themselves, in any cell." if not s.connected
                  else "The bag cannot be read, so cards cannot be used." if s.cards is None
@@ -571,6 +620,12 @@ class Window(QWidget):
             more = s.points // PRICE
             count += f" {s.points} SP Points, enough to buy {more or 'none'}{' more' if more else ''}."
         self.use_note.setText(count)
+        money = ("Needs the access cards above to get back in." if not self.use.isChecked()
+                 else "Shown here once the game is connected." if not s.connected
+                 else "The SPI in the bag cannot be read." if s.spi is None else f"{s.spi:,} in the bag.")
+        if s.connected and s.portals == 0 and self.use.isChecked() and self.bank.isChecked():
+            money += " There is no portal item in the bag, so it cannot go."
+        self.bank_note.setText(money)
 
     def _show_steps(self, s, idle, training):
         free = s.connected and idle and not training
