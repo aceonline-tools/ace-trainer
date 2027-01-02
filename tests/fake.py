@@ -18,6 +18,7 @@ def turn(v, axis, degrees):
 class FakeGame:
     def __init__(self, pos=(9830.0, 650.0, 5720.0), direction=(-1, 0, 0), up=(0, 1, 0), agility=1.0, map_id=3003,
                  cruise=288.0):
+        self.nation = "BCU"
         self.t, self.pos, self.dir, self.up = 0.0, tuple(pos), unit(direction), unit(up)
         self.hp, self.map, self.agility = 900.0, map_id, agility
         self.cruise = self.speed = cruise       # depends on the engine
@@ -32,7 +33,7 @@ class FakeGame:
 
     # what the ship shows
     def state(self):
-        return State(self.pos, self.dir, self.up, self.hp, 900, self.map, 0 if self.hp > 0 else 3, 1200.0)
+        return State(self.pos, self.dir, self.up, self.hp, 900, self.map, 0 if self.hp > 0 else 3, 1200.0, self.nation)
 
     def run(self, seconds):
         for _ in range(max(1, round(seconds / FRAME))):

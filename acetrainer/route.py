@@ -8,6 +8,8 @@ import time
 from bisect import bisect_right
 from pathlib import Path
 
+from acetrainer.state import NATIONS
+
 SPACING = 100.0         # metres between saved points (1 in the game's world is 1 m on its screen)
 SHORTEST = 500.0        # a route shorter than this is a mistake
 EDGE = 120.0            # closer than this to the map edge the game takes over the mouse
@@ -35,9 +37,10 @@ def distance_to_segment(p, a, b):
 
 
 class Route:
-    def __init__(self, name, map_id, points, path=None, exact=False):
-        """exact: fly right up to the last point, which is in the air. Else it may be on the ground, where the player landed."""
-        self.name, self.map, self.path, self.exact = name, map_id, path, exact
+    def __init__(self, name, map_id, points, path=None, exact=False, nation=""):
+        """exact: fly right up to the last point, which is in the air. Else it may be on the ground, where the player landed.
+        nation: whose characters it is for; "": not known, so for all."""
+        self.name, self.map, self.path, self.exact, self.nation = name, map_id, path, exact, nation
         self.points = [tuple(map(float, p)) for p in points]
         if len(self.points) < 2 or not all(len(p) == 3 and all(map(math.isfinite, p)) for p in self.points):
             raise RouteError("This route has no usable points.")
@@ -78,7 +81,11 @@ class Route:
         new = self.before(pos) + [pos]
         if sum(map(math.dist, new, new[1:])) < SHORTEST:
             raise RouteError("That is too near to the start of the route, so nothing was saved.")
-        return Route(name, self.map, new, exact=True)
+        return Route(name, self.map, new, exact=True, nation=self.nation)
+
+    def suits(self, nation):
+        """Whether a character of this nation can use it. The two start at different places, and mostly on different maps."""
+        return not nation or not self.nation or nation == self.nation
 
     def last(self):
         """Length of the last straight piece."""
@@ -96,12 +103,13 @@ class Recorder:
 
     def __init__(self, after=None):
         self.map, self.points, self.last, self.length, self.after = None, [], None, 0.0, after
+        self.nation = after.nation if after else ""
 
     def add(self, state):
         if state.hp <= 0:
             raise RouteError("The gear died, so the recording was thrown away.")
         if self.map is None:
-            self.map = state.map
+            self.map, self.nation = state.map, state.nation or self.nation
         if state.map != self.map or (self.last and math.dist(state.pos, self.last) > JUMP):
             raise RouteError("You changed map or warped, so the recording was thrown away.")
         if min(state.pos[0], state.pos[2]) < EDGE:
@@ -120,12 +128,12 @@ class Recorder:
         if self.last and self.last != self.points[-1]:
             self._append(self.last)
         if self.after and self.length >= SPACING:           # its first point may be on the ground
-            return Route(name, self.map, self.after.before(self.points[0]) + self.points[1:])
+            return Route(name, self.map, self.after.before(self.points[0]) + self.points[1:], nation=self.nation)
         if self.after:
             raise RouteError("Too short, so nothing was saved. Fly from the old spot to the new one.")
         if self.length < SHORTEST:
             raise RouteError("Too short, so nothing was saved. Start at the respawn place and fly to your spot.")
-        return Route(name, self.map, self.points)
+        return Route(name, self.map, self.points, nation=self.nation)
 
 
 class Store:
@@ -149,7 +157,9 @@ class Store:
         """The Route in a file, which can be from somebody else. It belongs to no file here yet."""
         try:
             data = json.loads(Path(path).read_text("utf-8"))
-            return Route(str(data["name"])[:80], int(data["map"]), data["points"], exact=data.get("exact") is True)
+            nation = data.get("nation", "BCU")              # before 0.23 the app was for BCU only
+            return Route(str(data["name"])[:80], int(data["map"]), data["points"], exact=data.get("exact") is True,
+                         nation=nation if nation in NATIONS.values() else "")
         except (ValueError, KeyError, TypeError, OverflowError, RecursionError, AttributeError, RouteError):
             raise RouteError("That file is not a route.") from None
 
@@ -163,7 +173,7 @@ class Store:
         points = [[round(v, 1) for v in p] for p in route.points]
         temporary = Path(path).with_suffix(".tmp")      # so a crash cannot leave half a file
         temporary.write_text(json.dumps({"name": route.name, "map": route.map, "points": points,
-                                         "exact": route.exact}, ensure_ascii=False), "utf-8")
+                                         "exact": route.exact, "nation": route.nation}, ensure_ascii=False), "utf-8")
         os.replace(temporary, path)
 
     def delete(self, route):

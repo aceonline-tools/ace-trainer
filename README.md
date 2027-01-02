@@ -41,7 +41,12 @@ Moving the spot (Setup tab, "Route to your spot"): the old route is always kept,
 - Further: press F8 within 300 m of the old spot, fly to the new one, press F8 again.
 
 The button "More" next to the route renames and deletes it. "Export" writes the chosen route to a file, "Import" reads one, for example on another PC. The file has the name of the
-route, the map and its points, nothing about you.
+route, its nation, the map and its points, nothing about you.
+
+The app sees by itself whether your character is BCU or ANI; step 1 of the Setup tab shows it. A route belongs to the nation
+of the character that recorded it, and the lists only have the routes of your character's nation. Routes from before 0.23
+count as BCU. Each nation keeps its own chosen route. If the nation cannot be read, all routes are listed. ANI has not been
+tried on the live game yet.
 
 Moving the mouse or pressing other keys does not stop a flight. After it arrives, move the mouse to take over (not while
 it farms: then only End stops it). Keep the game in front: it takes no keys and clicks otherwise, and the app waits with

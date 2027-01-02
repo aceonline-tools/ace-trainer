@@ -1,6 +1,6 @@
 # Hướng dẫn sử dụng AceTrainer
 
-Dành cho bản 0.22.1. AceTrainer tự bay A-gear tới điểm train, hạ cánh và bắn quái. Nếu gear chết, app tự hồi sinh và bay
+Dành cho bản 0.23.0. AceTrainer tự bay A-gear tới điểm train, hạ cánh và bắn quái. Nếu gear chết, app tự hồi sinh và bay
 lại. Khi hết giờ thẻ vào map, app tự dùng thẻ mới (hoặc mua thẻ) rồi quay lại map train.
 
 > **Lưu ý:** chỉ farm ở map server cho phép auto, tức map "Cho Phép Auto" (9011), cần thẻ `Vé Vào Map Cho Phép Auto`.
@@ -34,7 +34,8 @@ Mỗi bước chỉ làm một lần. Bước xong sẽ có dấu ✓.
 
 ### Bước 1: Character ID
 
-Nhập mã nhân vật (dãy số, không phải tên) rồi bấm Enter. Đúng thì bên phải hiện **Connected**.
+Nhập mã nhân vật (dãy số, không phải tên) rồi bấm Enter. Đúng thì bên phải hiện **Connected, BCU** hoặc
+**Connected, ANI**: app tự nhận ra phe của nhân vật, không cần chọn.
 
 ### Bước 2: Route to your spot (đường bay tới điểm train)
 
@@ -54,7 +55,11 @@ Cách chọn điểm train:
 - **Dời xa, hoặc có núi ở giữa:** tới điểm train cũ, bấm **F8**, tự bay tới chỗ mới, bấm **F8** lần nữa.
 
 **Đổi tên, xoá, chép sang máy khác:** bấm nút **More** cạnh tên đường. *Export* lưu đường đang chọn ra file, *Import* lấy đường từ file. File chỉ
-có tên đường, số map và các điểm bay, không có thông tin của bạn.
+có tên đường, phe, số map và các điểm bay, không có thông tin của bạn.
+
+**BCU và ANI:** mỗi đường bay thuộc về phe của nhân vật đã ghi nó, và danh sách chỉ hiện đường của phe bạn đang chơi. Đường ghi
+từ trước bản 0.23 được tính là BCU. Mỗi phe nhớ riêng đường đã chọn. Với nhân vật ANI, hãy ghi một đường mới. Phần ANI chưa
+được thử trong game thật.
 
 Đường đi trong hai thành phố BCU và ANI thì **không cần cài đặt gì**: app tự biết đường từ bất kỳ chỗ nào.
 

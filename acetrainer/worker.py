@@ -417,6 +417,8 @@ class Worker:
             return self._set(text="Record a route first.", good=False)
         state, (limit, go, buy, store) = self.status.state, self._plan
         self._buy, self._store, self._stores_full, self._store_at = go and buy, go and store, False, 0.0
+        if not self._route.suits(state.nation):
+            return self._set(text=f"This route is for {self._route.nation}, but your character is {state.nation}.", good=False)
         if state.map in CITIES and (not go or self._no_card()):
             return self._set(text=f"You are in the city and {self._missing_card() if go else 'access cards are off'}. "
                                   "Go to the training map, "

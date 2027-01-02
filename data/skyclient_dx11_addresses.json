@@ -171,6 +171,11 @@
     "offset": 3428,
     "type": "u16"
    },
+   "nation": {
+    "offset": 3286,
+    "type": "u8",
+    "note": "2 BCU (read live), 4 ANI (from the 4.6 source, not seen live)"
+   },
    "skills": {
     "offset": 7320,
     "type": "pointer CSkill"

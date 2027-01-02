@@ -52,6 +52,14 @@ class ShipTest(unittest.TestCase):
         self.assertEqual([round(v, 2) for v in s.dir], [-0.02, 0.27, -0.96])
         self.assertEqual((s.hp, s.hp_max, s.shield, s.map, s.phase), (7000, 7245, 8100.5, 3003, 0))
 
+    def test_nation(self):
+        mem = FakeMemory(game.SHIP_SLOT)
+        # the kind of gear, the nation and the next byte, read live on 2027-01-02 on a BCU character; 4 is from the 4.6 source
+        for raw, nation in (("00010202", "BCU"), ("00010404", "ANI"), ("00010101", ""), ("00000000", ""), ("0001ffff", "")):
+            mem.heap[SHIP + ID_AT + 28:SHIP + ID_AT + 32] = bytes.fromhex(raw)
+            self.assertEqual(game.Ship(mem, 6165).read().nation, nation, raw)
+            struct.pack_into("<f", mem.heap, SHIP + ID_AT + 148, 0.0)               # dead, too
+
     def test_ways_of_finding(self):
         for slot, searched in ((game.SHIP_SLOT, False), (0x5000, False), (None, True)):
             mem = FakeMemory(slot)

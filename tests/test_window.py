@@ -145,6 +145,64 @@ class WindowTest(unittest.TestCase):
                 (w.export if "Save" in ask else w.take).trigger()
         self.assertEqual(w.routes.count(), 2)
 
+    def test_only_routes_of_the_nation(self):
+        rig, w = self.open()
+        for name, nation in (("a1", "ANI"), ("a2", "ANI"), ("b1", "BCU"), ("b2", "BCU")):
+            w.store.save(Route(name, 3003, CANYON.points, nation=nation))
+        listed = lambda w: [w.routes.itemText(i) for i in range(w.routes.count())]
+        w._show_routes()
+        self.assertEqual(listed(w), ["a1", "a2", "b1", "b2"])           # nobody is there yet
+        w.routes.setCurrentIndex(3)
+        self.enter_id(rig, w)
+        self.after(rig, w)
+        self.assertEqual((listed(w), w.routes.currentText(), w.saved.currentText()), (["b1", "b2"], "b2", "b2"))
+        self.assertEqual((w.steps[0].about.text(), w.steps[1].about.text()), ("Connected, BCU", "2 BCU routes"))
+        self.assertEqual([r.name for r in rig.worker._routes], ["b1", "b2"])
+        rig.game.nation = "ANI"                                         # another character
+        self.after(rig, w)
+        self.assertEqual(listed(w), ["a1", "a2"])
+        w.routes.setCurrentIndex(1)
+        for nation in ("", "ANI"):                                      # cannot be read for a moment
+            rig.game.nation = nation
+            self.after(rig, w)
+            self.assertEqual((listed(w), w.routes.currentText()), (["a1", "a2"], "a2"))
+        rig.game.nation = "BCU"
+        self.after(rig, w)
+        self.assertEqual(w.routes.currentText(), "b2")                  # each has its own choice
+        out = self.folder / "out.json"
+        w.store.write(Route("x", 3003, CANYON.points, nation="ANI"), out)
+        with mock.patch.object(QFileDialog, "getOpenFileName", return_value=(str(out), "")):
+            w.take.trigger()
+        w.refresh()
+        self.assertEqual((w.routes.currentText(), w.text.text()),
+                         ("b2", "Imported “x”. It is for ANI, so only ANI characters see it."))
+        w.close()
+
+        rig, w = self.open()                                            # the choices are kept
+        self.assertEqual(w.routes.currentText(), "b2")
+        rig.game.nation = "ANI"
+        self.after(rig, w)
+        self.after(rig, w)
+        self.assertEqual(w.routes.currentText(), "a2")
+        for i in range(3):
+            w.store.delete(w.routes.currentData())
+            w._show_routes()
+        w.refresh()
+        self.assertEqual((listed(w), w.length.text()), ([], "No ANI route yet. Record one in Setup."))
+        self.assertFalse(w.main.isEnabled())
+        self.assertReadable(w)
+
+    def test_the_list_does_not_change_while_training(self):
+        rig, w = self.open()
+        w.store.save(Route("b", 3003, CANYON.points, nation="BCU"))
+        w._show_routes()
+        self.enter_id(rig, w)
+        rig.worker.start()
+        self.after(rig, w)
+        rig.game.nation = "ANI"
+        self.after(rig, w)
+        self.assertEqual((w.routes.count(), w.nation), (1, "BCU"))
+
     def test_both_route_lists_show_the_same_route(self):
         rig, w = self.open()
         for name in ("one", "two"):

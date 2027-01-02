@@ -23,7 +23,7 @@ from acetrainer.store import FULL, KEEP
 from acetrainer.streets import CITIES
 from acetrainer.zoom import CHANGED
 
-VERSION = "0.22.1"
+VERSION = "0.23.0"
 ACCENT = "#4f46e5"
 GOOD, WAIT, BAD, QUIET = "#16a34a", "#d97706", "#e11d48", "#808080"      # readable on light and dark
 LEAST = 120             # pixels of a tab that stay in view however low the window is
@@ -56,7 +56,7 @@ def report_text(status, report, log=(), walk=()):
     lines = [f"AceTrainer {VERSION}", f"Game: {status.game}", f"Now: {status.mode}, training {'on' if status.watching else 'off'}. {status.text}"]
     if status.state:
         s = status.state
-        lines.append(f"Ship: position {[round(v) for v in s.pos]}, map {s.map}, HP {s.hp:.0f}/{s.hp_max}, shield {s.shield:.0f}, state {s.phase}")
+        lines.append(f"Ship: position {[round(v) for v in s.pos]}, map {s.map}, nation {s.nation or 'unknown'}, HP {s.hp:.0f}/{s.hp_max}, shield {s.shield:.0f}, state {s.phase}")
     if status.gear:
         gear = status.gear
         lines.append(f"Gear: {gear.weapons}, in use {sorted(gear.using)}, quick slots {[n for n in gear.slots if n]}, "
@@ -246,7 +246,8 @@ class Window(QWidget):
     def __init__(self, worker, folder, put_over=None):
         super().__init__()
         self.worker, self.store, self.settings_file = worker, Store(folder), Path(folder) / "settings.json"
-        self.message = ""
+        self.message = self.nation = ""         # nation: of the character seen last; only its routes are in the list
+        self.picked = {}                        # nation -> file name of the route chosen last
         self.next_step = self.shown = None
         self.quiet_for = LINGER
         self.over, self.labels = Overlay(put_over), Labels(put_over)
@@ -276,6 +277,8 @@ class Window(QWidget):
         if self.view_changed:
             worker.restore_view()
         self.farm.set_values(settings.get("farm"))
+        if isinstance(settings.get("routes"), dict):
+            self.picked = settings["routes"]
         self._show_routes(settings.get("route"))
         self.ident.setText(str(settings.get("id") or ""))
         self.ident.editingFinished.connect(self._ident_entered)
@@ -452,7 +455,7 @@ class Window(QWidget):
 
     def _save_settings(self, *_):
         route = self.routes.currentData()
-        settings = {"id": int(self.ident.text() or 0), "route": route.path.name if route else None,
+        settings = {"id": int(self.ident.text() or 0), "route": route.path.name if route else None, "routes": self.picked,
                     "returns": self.limit.value(), "use cards": self.use.isChecked(),
                     "buy cards": self.buy.isChecked(), "store spi": self.bank.isChecked(), "overlay": self.place.currentText(),
                     "view changed": self.view_changed, "farm": self.farm.values()}
@@ -473,19 +476,20 @@ class Window(QWidget):
             self._save_settings()
 
     def _show_routes(self, select=None):
-        """Fill the list from the files. select is a file name."""
+        """Fill the list from the files, with the routes for this nation. select is a file name."""
         routes, bad = self.store.load()
+        now = self.routes.currentData()
         if bad:
             self.message = f"Could not read {len(bad)} route file(s): {', '.join(bad)}."
         self.routes.blockSignals(True)
         self.saved.blockSignals(True)
         self.routes.clear()
+        routes = [route for route in routes if route.suits(self.nation)]
         for route in routes:
             self.routes.addItem(route.name, route)
-            if route.path.name == select:
-                self.routes.setCurrentIndex(self.routes.count() - 1)
-        if self.routes.currentIndex() < 0:              # Qt chooses none by itself when there is a placeholder
-            self.routes.setCurrentIndex(0)
+        names = [route.path.name for route in routes]
+        wanted = (select, now.path.name if now else None, self.picked.get(self.nation))
+        self.routes.setCurrentIndex(next((names.index(name) for name in wanted if name in names), 0 if names else -1))
         self.routes.blockSignals(False)
         self.saved.blockSignals(False)
         self._route_chosen()
@@ -495,7 +499,9 @@ class Window(QWidget):
         self.saved.setCurrentIndex(self.routes.currentIndex())
         self.worker.choose(route, [self.routes.itemData(i) for i in range(self.routes.count())])
         self.length.setText(f"{route.length:,.0f} m, map {route.map}"
-                            if route else "No route yet. Record one in Setup.")
+                            if route else f"No {self.nation + ' ' if self.nation else ''}route yet. Record one in Setup.")
+        if route and self.nation:
+            self.picked[self.nation] = route.path.name
         self._save_settings()
 
     def _rename(self):
@@ -529,7 +535,9 @@ class Window(QWidget):
         path, _ = QFileDialog.getOpenFileName(self, "Import route", str(Path.home()), "Route (*.json)")
         if path:
             try:
-                self._save_route(self.store.read(path))
+                route = self.store.read(path)
+                if self._save_route(route) and not route.suits(self.nation):
+                    self.message = f"Imported “{route.name}”. It is for {route.nation}, so only {route.nation} characters see it."
             except OSError as e:
                 self.message = f"Could not read the file: {e.strerror}."
             except RouteError as e:
@@ -540,8 +548,9 @@ class Window(QWidget):
             self.store.save(route)
         except OSError as e:
             self.message = f"Could not save the route: {e.strerror}."
-            return
+            return False
         self._show_routes(route.path.name)
+        return True
 
     def _copy(self):
         QApplication.clipboard().setText(report_text(self.worker.status, self.worker.report, list(self.worker.log),
@@ -556,6 +565,9 @@ class Window(QWidget):
         idle, training = s.mode == "idle", s.watching or s.going_back
         if not idle:
             self.message = ""
+        elif not training and s.connected and s.state and s.state.nation not in ("", self.nation):
+            self.nation = s.state.nation
+            self._show_routes()
         head, colour = ("Needs you", BAD) if self.message else headline(s)
         text = self.message or (s.text if s.connected else s.game)
         if not self._ready() and idle and not self.message and (not text or not s.connected):
@@ -631,10 +643,10 @@ class Window(QWidget):
         free = s.connected and idle and not training
         self.game.setText(s.game if s.connected or self.ident.hasAcceptableInput() else "Enter it and press Enter.")
         first, second = self.steps
-        first.show_state(s.connected, "Connected" if s.connected else
+        first.show_state(s.connected, "Connected" + (f", {self.nation}" if self.nation else "") if s.connected else
                          "Not connected" if self.ident.hasAcceptableInput() else "", GOOD if s.connected else QUIET)
         count = self.routes.count()
-        second.show_state(count > 0, f"{count} route{'s' if count > 1 else ''}" if count else "")
+        second.show_state(count > 0, f"{count} {self.nation + ' ' if self.nation else ''}route{'s' if count > 1 else ''}" if count else "")
         if self.moving.isHidden() != (count == 0):
             self.moving.setVisible(count > 0)
             self._fit()

@@ -6,6 +6,7 @@ from unittest import mock
 from acetrainer.flight import KEY_S
 from acetrainer.game import AntiCheatActive, GameError
 from acetrainer.respawn import pick_route
+from acetrainer.route import Route
 from acetrainer.threats import Missile
 from acetrainer.worker import Worker
 from tests.fake import FakeGame
@@ -297,6 +298,22 @@ class WorkerTest(unittest.TestCase):
         s = rig.press("start")
         self.assertEqual((s.mode, s.watching, s.good), ("idle", False, False))
         self.assertIn("you are on map 9011", s.text)
+
+    def test_a_route_of_the_other_nation(self):
+        rig = Rig()
+        route = Route("a", 3003, CANYON.points, nation="ANI")
+        rig.worker.choose(route, [route])
+        rig.run(0.2)
+        rig.worker.start()
+        s = rig.run(0.2)
+        self.assertEqual((s.mode, s.watching, s.text), ("idle", False, "This route is for ANI, but your character is BCU."))
+        for nation in ("ANI", ""):
+            rig.game.nation = nation
+            rig.run(0.2)
+            rig.worker.start()
+            self.assertTrue(rig.run(0.2).watching)
+            rig.worker.stop()
+            rig.run(0.2)
 
     def test_nothing_to_fly_or_not_in_game(self):
         rig = Rig()

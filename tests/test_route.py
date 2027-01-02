@@ -110,6 +110,39 @@ class RecorderTest(unittest.TestCase):
                 r.finish("x")
 
 
+class NationTest(unittest.TestCase):
+    def record(self, nation, after=None):
+        recorder = Recorder(after)
+        for x in range(5000, 7000, 90):
+            recorder.add(at(x)._replace(nation=nation))
+        return recorder.finish("r")
+
+    def test_a_recording_is_for_the_nation_of_the_player(self):
+        route = self.record("ANI")
+        self.assertEqual([route.suits(n) for n in ("ANI", "BCU", "")], [True, False, True])
+        self.assertTrue(self.record("").suits("BCU"))                   # not known: for all
+        self.assertEqual(route.ending_at((6500, 600, 5200), "s").nation, "ANI")
+        longer = Recorder(route)
+        for x in range(7000, 7500, 90):
+            longer.add(at(x))
+        self.assertEqual(longer.finish("l").nation, "ANI")
+
+    def test_it_is_saved(self):
+        with tempfile.TemporaryDirectory() as folder:
+            store = Store(folder)
+            for nation in ("ANI", "BCU", ""):
+                route = self.record(nation)
+                store.save(route)
+                self.assertEqual(store.read(route.path).nation, nation)
+                data = json.loads(route.path.read_text("utf-8"))
+                for other, read in (("XYZ", ""), ([], ""), (None, "")):
+                    route.path.write_text(json.dumps({**data, "nation": other}), "utf-8")
+                    self.assertEqual(store.read(route.path).nation, read)
+                del data["nation"]
+                route.path.write_text(json.dumps(data), "utf-8")
+                self.assertEqual(store.read(route.path).nation, "BCU")       # from before 0.23
+
+
 class StoreTest(unittest.TestCase):
     def test_export_and_import(self):
         with tempfile.TemporaryDirectory() as folder:
