@@ -99,6 +99,7 @@ drawn inside the game. It needs the game in a window or borderless; exclusive fu
 While training is on, it also shows the SPI and the WP in your bag, for example `SPI 1.9B (+12.3M)     WP 2.1M (+3.3K)`. WP is
 the sum of all boxes (`Hộp 3WP`, `Hộp 30WP`, `Hộp 300WP`). In brackets: what came in while farming since you pressed
 Start. Fees and the warehouse do not change that. K is thousand, M million, B billion; the rest is cut off, not rounded.
+Below it: when you pressed Start, by the PC's clock, and how long ago that is: `Started 10:47     2 h 05 min`.
 
 It also shows missiles aimed at you, even when training is off. Each attacker with missiles in the air gets a label at
 the game's own warning arrow, or under the attacker if it is in view: distance and seconds until the hit of its most

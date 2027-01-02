@@ -55,7 +55,8 @@ class Status(NamedTuple):
     points: Optional[int] = None        # SP Points in the bag, which buy them
     spi: Optional[int] = None           # the money in the bag; None: not known
     wp: Optional[int] = None            # the WP in the boxes in the bag; None: not known
-    spi_won: int = 0                    # while farming, since training was started
+    started: Optional[float] = None     # when training was started last, as time.time() gives it
+    spi_won: int = 0                    # while farming, since then
     wp_won: int = 0
     portals: Optional[int] = None       # portal items in the bag; None: not known
     card_worn: bool = False             # one is in use
@@ -433,7 +434,8 @@ class Worker:
         self._note(f"training started on map {state.map}, {self.status.cards if go else 'no'} cards"
                    + (f", may buy with {self.status.points} SP Points" if self._buy else ""))
         self._had = None
-        self._set(watching=True, returns=0, going_back=go, good=None, text="Starting.", spi_won=0, wp_won=0)
+        self._set(watching=True, returns=0, going_back=go, good=None, text="Starting.", started=time.time(), spi_won=0,
+                  wp_won=0)
         self._pad.bring()
         if state.hp <= 0 or state.map in CITIES:
             return                              # _work goes on from here

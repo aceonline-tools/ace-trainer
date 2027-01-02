@@ -1,6 +1,8 @@
 """Small texts above the game. They are windows of this app: clicks go through them, and the game is not touched."""
 from __future__ import annotations
 
+from datetime import datetime
+
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QColor
 from PySide6.QtWidgets import QFrame, QLabel, QVBoxLayout, QWidget
@@ -27,6 +29,13 @@ def won_text(s):
     """What is in the bag, and in brackets what farming brought since the start."""
     parts = (("SPI", s.spi, s.spi_won), ("WP", s.wp, s.wp_won))
     return "     ".join(f"{name} {short(has)}" + (f" (+{short(won)})" if won else "") for name, has, won in parts if has is not None)
+
+
+def time_text(started, now):
+    """When training was started, by the PC's clock, and how long ago. Both as time.time() gives them."""
+    minutes = max(0, int(now - started)) // 60
+    return (f"Started {datetime.fromtimestamp(started):%H:%M}     "
+            + (f"{minutes // 60} h {minutes % 60:02} min" if minutes >= 60 else f"{minutes} min"))
 
 
 def spot(place, area, size):

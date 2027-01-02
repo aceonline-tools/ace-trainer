@@ -2,6 +2,7 @@ import json
 import os
 import tempfile
 import unittest
+from datetime import datetime
 from pathlib import Path
 from unittest import mock
 
@@ -13,7 +14,7 @@ try:
 except ImportError:
     raise unittest.SkipTest("needs PySide6")
 
-from acetrainer.overlay import PLACES, SIDE, colour_at, short, won_text
+from acetrainer.overlay import PLACES, SIDE, colour_at, short, time_text, won_text
 from acetrainer.route import Route
 from acetrainer.threats import Missile
 from acetrainer.window import LINGER, Window, report_text
@@ -412,6 +413,12 @@ class WindowTest(unittest.TestCase):
                 w.over.show_over(rig.game.area(), "Top left", "Needs you", "red", text, "Home starts", won=won)
                 self.assertReadable(w.over)
 
+    def test_time_since_the_start(self):
+        start = datetime(2027, 1, 2, 10, 47).timestamp()
+        for seconds, words in ((0, "0 min"), (59, "0 min"), (60, "1 min"), (3599, "59 min"), (3600, "1 h 00 min"),
+                               (7500, "2 h 05 min"), (93_600, "26 h 00 min"), (-5, "0 min")):     # -5: the clock was set back
+            self.assertEqual(time_text(start, start + seconds), f"Started 10:47     {words}")
+
     def test_short_numbers(self):
         for number, words in ((0, "0"), (999, "999"), (1000, "1.0K"), (12_399, "12.3K"), (999_999, "999.9K"), (1_000_000, "1.0M"),
                               (2_168_880, "2.1M"), (999_999_999, "999.9M"), (1_935_241_366, "1.9B"), (2_000_000_000, "2.0B")):
@@ -621,7 +628,10 @@ class WindowTest(unittest.TestCase):
         rig.game.money += 12_345
         rig.run(3)
         w.refresh()
-        self.assertEqual(w.over.won.text(), "SPI 200.0M (+12.3K)     WP 0")
+        money, clock = w.over.won.text().split("\n")
+        self.assertEqual(money, "SPI 200.0M (+12.3K)     WP 0")
+        self.assertRegex(clock, r"^Started \d\d:\d\d     0 min$")
+        self.assertReadable(w.over)
         self.assertFalse(w.farm.on.isEnabled() or left.isEnabled())
         self.assertEqual((left.currentText(), right.currentText()), (
             f"Tamuz Big Smash, {rig.worker.status.gear.weapons[0].shots:,} shots, worn", "Do not fire"))
